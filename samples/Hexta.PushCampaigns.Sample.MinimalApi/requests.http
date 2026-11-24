@@ -1,0 +1,28 @@
+### Placeholder tokens: replace with registration tokens from your own test app. With DryRun on (Development),
+### Firebase only validates the messages; made-up tokens come back as rejected.
+
+@host = http://localhost:5080
+
+### One device
+POST {{host}}/notify/device
+Content-Type: application/json
+
+{ "token": "device-token-from-your-test-app", "title": "Order ready", "body": "Your order #1042 is packed", "link": "myapp://orders/1042" }
+
+### Many devices
+POST {{host}}/notify/devices
+Content-Type: application/json
+
+{ "tokens": ["test-token-1", "test-token-2", "test-token-1"], "title": "Weekend offer", "body": "20% off all items until Sunday" }
+
+### Topic
+POST {{host}}/notify/topic
+Content-Type: application/json
+
+{ "topic": "offers", "title": "New arrivals", "body": "See what came in this week", "imageUrl": "https://cdn.example.com/arrivals.jpg" }
+
+### Data only
+POST {{host}}/notify/data
+Content-Type: application/json
+
+{ "token": "device-token-from-your-test-app", "data": { "type": "sync", "since": "2026-11-24T10:00:00Z" } }
