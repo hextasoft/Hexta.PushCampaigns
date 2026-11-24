@@ -14,7 +14,7 @@ internal static partial class Log
         ILogger logger, string provider, string targetKind, int recipients, int succeeded, int failed, long elapsedMs);
 
     [LoggerMessage(2, LogLevel.Warning,
-        "Push through {Provider} to {TargetKind} partly failed: {Failed} of {Recipients} recipients failed ({Categories})")]
+        "Push through {Provider} to {TargetKind} had failures: {Failed} of {Recipients} recipients failed ({Categories})")]
     public static partial void SendHadFailures(
         ILogger logger, string provider, string targetKind, int failed, int recipients, string categories);
 

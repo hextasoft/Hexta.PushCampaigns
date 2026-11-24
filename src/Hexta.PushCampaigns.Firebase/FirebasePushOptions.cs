@@ -1,0 +1,41 @@
+using Google.Apis.Auth.OAuth2;
+
+namespace Hexta.PushCampaigns.Firebase;
+
+/// <summary>
+/// Firebase Cloud Messaging settings. Exactly one credential source must be set: <see cref="CredentialJson"/>,
+/// <see cref="CredentialFile"/>, <see cref="UseApplicationDefaultCredentials"/> or <see cref="Credential"/>
+/// (or a FirebaseApp passed to <c>AddFirebase</c>). Checked when the application starts. Credentials are never logged.
+/// </summary>
+public sealed class FirebasePushOptions
+{
+    /// <summary>The default configuration section name: "PushCampaigns:Firebase".</summary>
+    public const string SectionName = "PushCampaigns:Firebase";
+
+    /// <summary>The Firebase (Google Cloud) project id. Optional when the credential contains it.</summary>
+    public string? ProjectId { get; set; }
+
+    /// <summary>
+    /// A service-account key as JSON, or base64 of the JSON (handy in environment variables). This is a secret:
+    /// supply it from a secret store or an environment variable, never from a file committed to source control.
+    /// </summary>
+    public string? CredentialJson { get; set; }
+
+    /// <summary>The path of a service-account key file.</summary>
+    public string? CredentialFile { get; set; }
+
+    /// <summary>
+    /// Use Application Default Credentials: the GOOGLE_APPLICATION_CREDENTIALS variable, workload identity on Google
+    /// Cloud, or the gcloud CLI login on a developer machine.
+    /// </summary>
+    public bool UseApplicationDefaultCredentials { get; set; }
+
+    /// <summary>A credential created in code, for example from a secret manager client. Not read from configuration.</summary>
+    public GoogleCredential? Credential { get; set; }
+
+    /// <summary>
+    /// Validate messages with Firebase without delivering them (validate-only sends). For tests and staging: every
+    /// send reports success with a message id, but no device receives anything.
+    /// </summary>
+    public bool DryRun { get; set; }
+}
