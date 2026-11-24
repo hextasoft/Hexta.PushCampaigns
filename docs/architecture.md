@@ -1,7 +1,8 @@
 # Architecture
 
-Status: **designed in phase 1; core built in phase 2 and the Firebase provider in phase 3 (24 Nov 2026).** Resilience
-review (phase 4) is next. The public API is specified in [api-design.md](api-design.md); decisions are recorded in [adr/](adr/).
+Status: **designed in phase 1; core built in phase 2, the Firebase provider in phase 3 and the resilience review in
+phase 4 (24 Nov 2026, [ADR 0010](adr/0010-resilience-review.md)).** A live dry-run test against a real Firebase project
+is next, once a test project exists. The public API is specified in [api-design.md](api-design.md); decisions are recorded in [adr/](adr/).
 
 ## 1. What the library is
 
@@ -126,7 +127,7 @@ Ownership rules:
 - **Bounded concurrency.** One `SemaphoreSlim` per call (not shared, not static) limits how many provider calls run
   at once (`MaxConcurrency`, default 2). The total number of in-flight HTTP requests to FCM is at most
   `MaxConcurrency × ChunkSize`, because the Firebase SDK starts one request per token inside a multicast call
-  (`Task.WhenAll` over the chunk, verified in the SDK source). With defaults (2 × 500) that is 1,000; applications
+  (`Task.WhenAll` over the chunk, verified in the SDK source). With defaults (2 × 250) that is 500; applications
   that need less lower either value. This is documented next to the options.
 - No unbounded collections: the result list is sized to the input; chunks are created lazily as slots free up.
   Inputs are capped (`MaxDevicesPerSend`, `MaxNotificationsPerBatch`) so a single call cannot allocate without limit.
@@ -236,7 +237,7 @@ Details and the comparison with Polly are in [ADR 0004](adr/0004-resilience.md).
 - Exponential backoff with full jitter: `delay = random(0, min(MaxRetryDelay, BaseDelay × 2^attempt))`; when the
   provider gives `RetryAfter`, wait exactly that instead. If `RetryAfter` is longer than `MaxRetryDelay`, don't retry
   in-process: return the result with `IsRetryable = true` and `RetryAfter` set, so a scheduler can try later.
-- Defaults: `MaxRetries = 2`, `BaseDelay = 1 s`, `MaxRetryDelay = 30 s`, `AttemptTimeout = 60 s` (long enough to let the SDK finish its own 503 retries), `RetryOnTimeout =
+- Defaults: `MaxRetries = 2`, `BaseDelay = 1 s`, `MaxRetryDelay = 30 s`, `AttemptTimeout = 120 s` (long enough to let the SDK finish its own 503 retries for a whole chunk; [ADR 0010](adr/0010-resilience-review.md)), `RetryOnTimeout =
   false`. `MaxRetries = 0` turns retry off. No infinite retries (validated range 0–10).
 - Waits use `TimeProvider` and the caller's token: cancellation stops waiting and retrying at once.
 - **At-least-once delivery.** A timeout or a dropped connection can mean the message was delivered. The library does
@@ -332,7 +333,7 @@ The phase 1 open questions were answered by the maintainer:
 | 3 | Several Firebase projects in one application | **One Firebase project per container in v1**; no named configurations |
 | 4 | Deep links | **`Link` maps to the Web Push link field and is also copied into the data payload under `link`.** When `Link` is set, `link` is a reserved data key: a notification with both `Link` and `Data["link"]` is rejected |
 | 5 | FCM `InvalidArgument` | **Message rejected; the token is kept.** `ShouldRemoveToken` is true only for not-registered tokens (`TokenNotRegistered`) |
-| 6 | Default concurrency | **`MaxConcurrency = 2`**, `ChunkSize = 500` (at most 1,000 requests in flight to FCM); both configurable |
+| 6 | Default concurrency | **`MaxConcurrency = 2`**, `ChunkSize = 500` (at most 1,000 requests in flight to FCM); both configurable. *Chunk lowered to 250 in phase 4 (question 14)* |
 | 7 | Per-message raw Firebase hook | **Not in v1** |
 | 8 | Public result factories | **Yes**: `PushSendResult.Create` / `Rejected`, `PushBatchResult.Create`, `PushDelivery.Success` / `Failure`, so consumers can unit-test |
 
@@ -346,6 +347,16 @@ Answered before phase 3 ([ADR 0009](adr/0009-firebase-provider-decisions.md)):
 | 10 | Testing the provider | Thin internal seam around the Firebase calls, unit-tested with fakes; optional real-Firebase integration test only when environment variables are set, dry run only |
 | 11 | Credentials | Exactly one of: service-account JSON (plain or base64), key file, Application Default Credentials, or a `GoogleCredential` / `FirebaseApp` in code. Checked at start-up; never logged |
 | 12 | 429 without Retry-After | Assume 60 s. With the 30 s default cap the delivery returns to the caller as retryable with `RetryAfter` = 60 s; no in-process wait |
+
+Answered in phase 4, the resilience review ([ADR 0010](adr/0010-resilience-review.md)):
+
+| # | Question | Decision |
+|---|---|---|
+| 13 | Per-attempt timeout | **120 s** (was 60 s), so the SDK can finish its own 503 and network retries for a chunk before it is reported as `Timeout` |
+| 14 | Default chunk size | **250** (was 500): at most 500 requests in flight with the default concurrency, and a failed chunk affects fewer tokens |
+| 15 | Circuit breaker | **Not in v1.** Retries are bounded and long waits are handed to the caller; wrap the service with Polly if needed. Revisit if metrics show long provider outages |
+| 16 | Payload size check | **Stays an estimate** (UTF-8 bytes of the content). FCM stays the final judge; a refusal comes back as `ProviderRejected` and the token is kept |
+| 17 | Live test against Firebase | **Waits for a test Firebase project** from the maintainer; dry run only, and only when its environment variables are set |
 
 ## 14. Sources (checked 24 Nov 2026)
 

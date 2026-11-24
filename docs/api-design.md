@@ -523,8 +523,8 @@ public sealed class PushCampaignsOptions
     /// <summary>Provider calls running at once per SendAsync/SendBatchAsync call. 1–64, default 2.</summary>
     public int MaxConcurrency { get; set; } = 2;
 
-    /// <summary>Tokens per provider call; capped at the provider's maximum. 1–10,000, default 500.</summary>
-    public int ChunkSize { get; set; } = 500;
+    /// <summary>Tokens per provider call; capped at the provider's maximum. 1–10,000, default 250.</summary>
+    public int ChunkSize { get; set; } = 250;
 
     /// <summary>Most tokens in one DeviceListTarget. 1–1,000,000, default 10,000.</summary>
     public int MaxDevicesPerSend { get; set; } = 10_000;
@@ -532,8 +532,8 @@ public sealed class PushCampaignsOptions
     /// <summary>Most notifications in one SendBatchAsync call. 1–100,000, default 1,000.</summary>
     public int MaxNotificationsPerBatch { get; set; } = 1_000;
 
-    /// <summary>Time limit for one provider call. 100 ms–10 min, default 60 s.</summary>
-    public TimeSpan AttemptTimeout { get; set; } = TimeSpan.FromSeconds(60);
+    /// <summary>Time limit for one provider call. 100 ms–10 min, default 120 s.</summary>
+    public TimeSpan AttemptTimeout { get; set; } = TimeSpan.FromSeconds(120);
 
     public PushRetryOptions Retry { get; set; } = new();
 }
@@ -701,7 +701,7 @@ IReadOnlyList<string> tokens = await deviceStore.GetActiveTokensAsync(cancellati
 var result = await push.SendAsync(
     PushNotification.ToDevices(tokens, title: "Weekend offer", body: "20% off all items until Sunday"),
     cancellationToken);
-// The library sends 3 chunks (500, 500, 200), at most MaxConcurrency at a time.
+// The library sends 5 chunks (250, 250, 250, 250, 200), at most MaxConcurrency at a time.
 
 logger.LogInformation("Offer sent: {Succeeded} delivered, {Failed} failed", result.SucceededCount, result.FailedCount);
 

@@ -32,7 +32,7 @@ app.MapPost("/notify/device", async (DeviceRequest request, IPushNotificationSer
     return ToResponse(result);
 });
 
-// Many devices: split into chunks of 500, sent two at a time, one outcome per token.
+// Many devices: split into chunks of 250, sent two at a time, one outcome per token.
 app.MapPost("/notify/devices", async (DevicesRequest request, IPushNotificationService push, CancellationToken cancellationToken) =>
 {
     var result = await push.SendAsync(PushNotification.ToDevices(request.Tokens, request.Title, request.Body), cancellationToken);

@@ -40,7 +40,8 @@ A small built-in retry in the core (one internal class, roughly 150 lines with t
 - The Firebase provider sets `ProviderRetried = true` for `Unavailable` (503) and transport failures, because the SDK
   has already retried them; `QuotaExceeded` gets `RetryAfter` = header or 60 s (so with default settings it is handed
   back to the caller rather than held in-process for a minute); `Internal` (500) is retried by us.
-- Defaults: `MaxRetries = 2`, `BaseDelay = 1 s`, `MaxRetryDelay = 30 s`, `AttemptTimeout = 60 s`,
+- Defaults: `MaxRetries = 2`, `BaseDelay = 1 s`, `MaxRetryDelay = 30 s`, `AttemptTimeout = 60 s` (raised to 120 s in
+  [ADR 0010](0010-resilience-review.md)),
   `RetryOnTimeout = false`. `MaxRetries` is validated to 0–10.
 
 ## Consequences

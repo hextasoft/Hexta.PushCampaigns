@@ -33,7 +33,7 @@ public sealed class SendingTests
     }
 
     [Fact]
-    public async Task Long_lists_are_split_into_provider_sized_chunks_in_order()
+    public async Task Long_lists_are_split_into_chunks_of_the_default_size_in_order()
     {
         var provider = new FakeProvider();
         var tokens = TestServices.Tokens(1200);
@@ -43,7 +43,8 @@ public sealed class SendingTests
         Assert.True(result.Succeeded);
         Assert.Equal(1200, result.SucceededCount);
         Assert.Equal(tokens, result.Deliveries.Select(x => x.Recipient));
-        Assert.Equal([200, 500, 500], provider.Calls.Select(x => FakeProvider.RecipientsOf(x).Count).Order());
+        // Default chunk 250 (ADR 0010): 4 full chunks and the 200 left over.
+        Assert.Equal([200, 250, 250, 250, 250], provider.Calls.Select(x => FakeProvider.RecipientsOf(x).Count).Order());
         Assert.All(provider.Calls, call => Assert.Equal("Offer", call.Title));
     }
 

@@ -40,8 +40,8 @@ public sealed class RegistrationTests
 
         Assert.Same(first, second);
         Assert.Equal(2, options.MaxConcurrency);
-        Assert.Equal(500, options.ChunkSize);
-        Assert.Equal(TimeSpan.FromSeconds(60), options.AttemptTimeout);
+        Assert.Equal(250, options.ChunkSize);
+        Assert.Equal(TimeSpan.FromSeconds(120), options.AttemptTimeout);
         Assert.Equal(2, options.Retry.MaxRetries);
         Assert.False(options.Retry.RetryOnTimeout);
     }
@@ -159,7 +159,7 @@ public sealed class RegistrationTests
             .AddInMemoryCollection(new Dictionary<string, string?>
             {
                 ["PushCampaigns:MaxConcurrency"] = "8",
-                ["PushCampaigns:ChunkSize"] = "250",
+                ["PushCampaigns:ChunkSize"] = "100",
                 ["PushCampaigns:AttemptTimeout"] = "00:00:20",
                 ["PushCampaigns:Retry:MaxRetries"] = "4",
                 ["PushCampaigns:Retry:RetryOnTimeout"] = "true",
@@ -173,7 +173,7 @@ public sealed class RegistrationTests
         var options = serviceProvider.GetRequiredService<IOptions<PushCampaignsOptions>>().Value;
 
         Assert.Equal(8, options.MaxConcurrency);
-        Assert.Equal(250, options.ChunkSize);
+        Assert.Equal(100, options.ChunkSize);
         Assert.Equal(TimeSpan.FromSeconds(20), options.AttemptTimeout);
         Assert.Equal(4, options.Retry.MaxRetries);
         Assert.True(options.Retry.RetryOnTimeout);
