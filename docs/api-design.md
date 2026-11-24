@@ -1,0 +1,810 @@
+# Public API design
+
+Status: **phase 1 proposal, 24 Nov 2026.** This is the complete proposed public surface for v1. Nothing outside this
+document is public. Signatures are final-shape C#; XML documentation is summarised in comments. Implementation starts
+in phase 2.
+
+Design rules: every public type earns its place (the reason is given under each), no provider SDK types in the core,
+every I/O method is `async`, returns `Task<T>` and takes a `CancellationToken`, immutable models, no boolean
+overloads, no public mutable fields.
+
+## 1. Summary of public types
+
+**`Hexta.PushCampaigns`** (core package)
+
+| Type | Kind | Why it is public |
+|---|---|---|
+| `IPushNotificationService` | interface | What applications call; mockable in their tests |
+| `PushNotification` | sealed record | The message: content, target, options |
+| `PushTarget` | abstract record (closed) | Base of the target types; makes "exactly one target" a type rule |
+| `DeviceTarget`, `DeviceListTarget`, `TopicTarget`, `ConditionTarget` | sealed records | One type per kind of target, so invalid combinations can't be built |
+| `PushPriority` | enum | Delivery priority without provider-specific strings |
+| `AndroidPushOptions`, `ApplePushOptions`, `WebPushOptions` | sealed records | Platform settings kept out of the core fields |
+| `PushSendResult` | sealed class | Result of one notification: per-recipient outcomes |
+| `PushBatchResult` | sealed class | Result of a batch: one `PushSendResult` per notification |
+| `PushDelivery` | sealed class | Outcome for one recipient (token, topic or condition) |
+| `PushError` | sealed class | What went wrong, in provider-neutral terms |
+| `PushErrorCategory` | enum | The error taxonomy (architecture.md section 6) |
+| `IPushNotificationProvider` | interface | What provider packages implement |
+| `PushProviderCapabilities` | flags enum | What a provider can send to, declared up front |
+| `IPushNotificationValidator` | interface | Extra validation rules from providers (FCM limits) and applications |
+| `PushCampaignsOptions`, `PushRetryOptions` | sealed classes | Options pattern (must be mutable for configuration binding) |
+| `PushCampaignsBuilder` | sealed class | Returned by `AddPushCampaigns()`; providers hang `AddFirebase()` etc. off it |
+| `PushCampaignsServiceCollectionExtensions` | static class | `services.AddPushCampaigns()` (namespace `Microsoft.Extensions.DependencyInjection`) |
+
+**`Hexta.PushCampaigns.Firebase`** (provider package)
+
+| Type | Kind | Why it is public |
+|---|---|---|
+| `FirebasePushOptions` | sealed class | Credentials and FCM settings, bound from configuration |
+| `FirebasePushCampaignsBuilderExtensions` | static class | `.AddFirebase(...)` (namespace `Microsoft.Extensions.DependencyInjection`) |
+
+23 public types in the core, 2 in the Firebase package. Everything else (`PushNotificationService`, the retry runner,
+the chunk planner, validators, `FirebasePushProvider`, the Firebase client holder, mappers, log messages) is
+`internal sealed`.
+
+Considered and left out:
+
+- **A provider resolver / named providers**: only one provider per container in v1 (architecture.md, open
+  question 3).
+- **A `Result<T>` / `OneOf` type**: a specific result class per operation is clearer and needs no library.
+- **`ValueTask`**: no measured benefit; every send does network I/O.
+- **A separate `SendToDevicesAsync`, `SendToTopicAsync`…**: the target is part of the notification, so one
+  `SendAsync` covers them all and new target types need no new methods.
+- **An `IAsyncEnumerable` streaming batch API**: callers page through large audiences and call `SendBatchAsync` per
+  page; a streaming API can be added later without breaking anything.
+
+## 2. The service
+
+```csharp
+namespace Hexta.PushCampaigns;
+
+/// <summary>Sends push notifications through the registered provider. Thread-safe; register once (singleton).</summary>
+public interface IPushNotificationService
+{
+    /// <summary>
+    /// Sends one notification to its target (one device, many devices, a topic or a condition).
+    /// Validation failures and provider errors are returned in the result, not thrown.
+    /// </summary>
+    /// <exception cref="ArgumentNullException"><paramref name="notification"/> is null.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled.</exception>
+    Task<PushSendResult> SendAsync(PushNotification notification, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Sends several different notifications with bounded concurrency. Results are in the same order as the input.
+    /// One failing notification never stops the others.
+    /// </summary>
+    /// <exception cref="ArgumentNullException"><paramref name="notifications"/> or one of its items is null.</exception>
+    /// <exception cref="ArgumentException">More than <see cref="PushCampaignsOptions.MaxNotificationsPerBatch"/> items.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled.</exception>
+    Task<PushBatchResult> SendBatchAsync(
+        IReadOnlyList<PushNotification> notifications,
+        CancellationToken cancellationToken = default);
+}
+```
+
+Why `IReadOnlyList` for the batch: the library needs the count up front (to check the cap and size the result) and
+index access to keep results in order. A caller with an `IEnumerable` calls `.ToList()`, which makes the cost visible.
+
+Why a too-large batch is an exception, not a result: the cap is a configured limit the caller controls, so exceeding
+it is a programming error. A too-large device list inside a notification, by contrast, is reported as an
+`InvalidRequest` result because it usually comes from data (an audience query).
+
+## 3. Notification model
+
+```csharp
+namespace Hexta.PushCampaigns;
+
+/// <summary>
+/// An immutable push notification. Create one with a factory (ToDevice, ToDevices, ToTopic, ToCondition)
+/// and add optional parts with a <c>with</c> expression.
+/// </summary>
+public sealed record PushNotification
+{
+    /// <summary>Creates a notification for the given target.</summary>
+    /// <exception cref="ArgumentNullException"><paramref name="target"/> is null.</exception>
+    public PushNotification(PushTarget target);
+
+    public static PushNotification ToDevice(string token, string? title = null, string? body = null);
+    public static PushNotification ToDevices(IEnumerable<string> tokens, string? title = null, string? body = null);
+    public static PushNotification ToTopic(string topic, string? title = null, string? body = null);
+    public static PushNotification ToCondition(string condition, string? title = null, string? body = null);
+
+    /// <summary>Who receives it. Exactly one target, by construction.</summary>
+    public PushTarget Target { get; init; }
+
+    /// <summary>Title shown to the user. Null with a null Body and no ImageUrl makes a data-only (silent) message.</summary>
+    public string? Title { get; init; }
+
+    /// <summary>Text shown to the user.</summary>
+    public string? Body { get; init; }
+
+    /// <summary>Picture shown in the expanded notification. Absolute https URI.</summary>
+    public Uri? ImageUrl { get; init; }
+
+    /// <summary>Custom key/value data delivered to the app. Never null; empty by default.</summary>
+    public IReadOnlyDictionary<string, string> Data { get; init; }
+
+    /// <summary>Where a tap should take the user. Absolute URI (https, or an app scheme such as myapp://orders/1042).</summary>
+    public Uri? Link { get; init; }
+
+    /// <summary>Delivery priority. Null lets the provider choose its default.</summary>
+    public PushPriority? Priority { get; init; }
+
+    /// <summary>How long the provider keeps the message for an offline device. Null = provider default (FCM: 4 weeks).</summary>
+    public TimeSpan? TimeToLive { get; init; }
+
+    /// <summary>Sound to play: "default" or the name of a sound bundled with the app. Null = silent unless the platform defaults apply.</summary>
+    public string? Sound { get; init; }
+
+    /// <summary>A newer message with the same key replaces an older undelivered one (and limits duplicates after a retry).</summary>
+    public string? CollapseKey { get; init; }
+
+    public AndroidPushOptions? Android { get; init; }
+    public ApplePushOptions? Apple { get; init; }
+    public WebPushOptions? Web { get; init; }
+}
+
+/// <summary>Delivery priority, mapped by each provider to its own values.</summary>
+public enum PushPriority
+{
+    /// <summary>Normal priority: may be delayed to save battery.</summary>
+    Normal = 0,
+    /// <summary>High priority: delivered immediately and may wake the device. Use for time-sensitive messages only.</summary>
+    High = 1,
+}
+```
+
+Notes on the model:
+
+- **Record, not class with setters.** Immutable after creation, so a notification can be shared across threads and
+  reused in a batch. `with` gives a readable way to add optional parts without a builder type. Record equality is
+  by value for scalars and by reference for `Data` and the device list; the library never relies on equality.
+- **Factories** cover the common cases in one line; the constructor exists for new target types.
+- **Data is strings only.** FCM, APNs and Web Push all deliver string maps. The library never serialises objects:
+  callers convert values themselves (`amount.ToString(CultureInfo.InvariantCulture)`, or `JsonSerializer.Serialize`
+  for a nested object, by their own choice). A null value or an empty key is an `InvalidRequest` result. Reserved
+  keys are checked by the provider's validator.
+- The library does not copy `Data` or the token list. Don't change them while a send is running.
+- **Data-only (silent) messages**: no Title, Body or ImageUrl, at least one data entry. The Firebase provider then sends
+  no `notification` block; for Apple it sets `content-available` only if `ApplePushOptions.ContentAvailable` is true
+  (Apple throttles background pushes; the caller decides).
+- **Link** (open question 4 in architecture.md): FCM maps it to `webpush.fcm_options.link` and copies it into `Data`
+  under `FirebasePushOptions.LinkDataKey` (default `"link"`) for the mobile app's tap handler.
+- `ToString()` is overridden to print the target kind and recipient count only, never tokens, text or data, so an
+  accidental `logger.LogInformation("{Notification}", n)` leaks nothing.
+
+### Targets
+
+```csharp
+namespace Hexta.PushCampaigns;
+
+/// <summary>
+/// Who receives a notification. The set of target types is closed (no public constructor), so providers can
+/// handle every case; new types may be added in minor versions and providers report them as NotSupported.
+/// </summary>
+public abstract record PushTarget
+{
+    private protected PushTarget();
+
+    public static DeviceTarget Device(string token);
+    public static DeviceListTarget Devices(IEnumerable<string> tokens);
+    public static TopicTarget Topic(string name);
+    public static ConditionTarget Condition(string expression);
+}
+
+/// <summary>One device, by its provider registration token.</summary>
+public sealed record DeviceTarget : PushTarget
+{
+    public string Token { get; }
+    public override string ToString(); // "Device" — never the token
+}
+
+/// <summary>Many devices. Duplicates are sent once; the result has one delivery per distinct token.</summary>
+public sealed record DeviceListTarget : PushTarget
+{
+    public IReadOnlyList<string> Tokens { get; }
+    public override string ToString(); // "Devices (count: 1200)"
+}
+
+/// <summary>Every device subscribed to a topic (where the provider supports topics).</summary>
+public sealed record TopicTarget : PushTarget
+{
+    public string Name { get; }
+    public override string ToString(); // "Topic" — topic names can identify people
+}
+
+/// <summary>Devices matching a topic expression, e.g. "'offers' in topics &amp;&amp; 'tamil' in topics" (where supported).</summary>
+public sealed record ConditionTarget : PushTarget
+{
+    public string Expression { get; }
+    public override string ToString(); // "Condition"
+}
+```
+
+Why a closed record hierarchy (alternatives in [ADR 0005](adr/0005-target-modelling.md)): a class with nullable
+`Token`, `Tokens`, `Topic` fields allows "none" and "two at once"; a closed hierarchy makes both unrepresentable, works
+with `switch` pattern matching in providers, and adding `InstallationTarget` later is not a breaking change for
+callers. Constructors throw `ArgumentNullException` for null; empty or malformed values are left to validation, so
+they come back as results (they usually come from stored data).
+
+### Platform options
+
+```csharp
+namespace Hexta.PushCampaigns;
+
+/// <summary>Android-only settings.</summary>
+public sealed record AndroidPushOptions
+{
+    /// <summary>Notification channel id (Android 8+). The app must create the channel.</summary>
+    public string? ChannelId { get; init; }
+    /// <summary>A notification with the same tag replaces the previous one in the tray.</summary>
+    public string? Tag { get; init; }
+    /// <summary>Icon colour, #rrggbb.</summary>
+    public string? Color { get; init; }
+    /// <summary>Drawable resource name of the small icon.</summary>
+    public string? Icon { get; init; }
+    /// <summary>Intent action started on tap.</summary>
+    public string? ClickAction { get; init; }
+}
+
+/// <summary>Apple (APNs) settings.</summary>
+public sealed record ApplePushOptions
+{
+    /// <summary>App icon badge number; 0 clears it.</summary>
+    public int? Badge { get; init; }
+    /// <summary>Notification category (actions defined by the app).</summary>
+    public string? Category { get; init; }
+    /// <summary>Groups notifications in Notification Centre.</summary>
+    public string? ThreadId { get; init; }
+    /// <summary>Wake the app in the background (content-available). Apple throttles these.</summary>
+    public bool ContentAvailable { get; init; }
+    /// <summary>Let a Notification Service Extension change the content. Set automatically when ImageUrl is set.</summary>
+    public bool MutableContent { get; init; }
+}
+
+/// <summary>Browser (Web Push) settings.</summary>
+public sealed record WebPushOptions
+{
+    /// <summary>Icon shown with the notification. Absolute https URI.</summary>
+    public Uri? Icon { get; init; }
+    /// <summary>Small monochrome badge image. Absolute https URI.</summary>
+    public Uri? Badge { get; init; }
+    /// <summary>Keep the notification on screen until the user acts.</summary>
+    public bool RequireInteraction { get; init; }
+}
+```
+
+Only settings that the major platforms document and that a typical app uses are included. Anything else is a
+non-breaking addition later (records with `init` properties can gain properties in minor versions).
+
+## 4. Results and errors
+
+```csharp
+namespace Hexta.PushCampaigns;
+
+/// <summary>Result of sending one notification.</summary>
+public sealed class PushSendResult
+{
+    /// <summary>A result built from per-recipient outcomes (counts are computed). For providers and tests.</summary>
+    public static PushSendResult Create(string provider, IReadOnlyList<PushDelivery> deliveries);
+
+    /// <summary>A result for a notification rejected before sending (validation, not supported).</summary>
+    public static PushSendResult Rejected(string provider, PushError error);
+
+    /// <summary>Name of the provider that handled the send, e.g. "Firebase".</summary>
+    public string Provider { get; }
+
+    /// <summary>
+    /// One entry per recipient, in input order (after removing duplicate tokens). Empty when the notification
+    /// was rejected before sending (see <see cref="Error"/>).
+    /// </summary>
+    public IReadOnlyList<PushDelivery> Deliveries { get; }
+
+    public int SucceededCount { get; }
+    public int FailedCount { get; }
+
+    /// <summary>True when the notification was sent and every recipient succeeded.</summary>
+    public bool Succeeded { get; }
+
+    /// <summary>True when some recipients succeeded and some failed.</summary>
+    public bool IsPartialFailure { get; }
+
+    /// <summary>
+    /// The notification-level error (validation, not supported) when nothing was sent; otherwise the first
+    /// recipient error, if any. Convenient for single-device sends; for lists, read <see cref="Deliveries"/>.
+    /// </summary>
+    public PushError? Error { get; }
+}
+
+/// <summary>Result of <see cref="IPushNotificationService.SendBatchAsync"/>.</summary>
+public sealed class PushBatchResult
+{
+    /// <summary>One result per notification, in input order.</summary>
+    public IReadOnlyList<PushSendResult> Results { get; }
+
+    /// <summary>Recipient-level totals across the batch.</summary>
+    public int SucceededCount { get; }
+    public int FailedCount { get; }
+
+    /// <summary>True when every notification succeeded for every recipient.</summary>
+    public bool Succeeded { get; }
+}
+
+/// <summary>Outcome for one recipient.</summary>
+public sealed class PushDelivery
+{
+    /// <summary>For providers: a successful delivery.</summary>
+    public static PushDelivery Success(string recipient, string? messageId);
+
+    /// <summary>For providers: a failed delivery.</summary>
+    public static PushDelivery Failure(string recipient, PushError error);
+
+    /// <summary>
+    /// The device token, topic name or condition this outcome is for, so the caller can update its records.
+    /// Not included in <see cref="ToString"/>.
+    /// </summary>
+    public string Recipient { get; }
+
+    public bool Succeeded { get; }
+
+    /// <summary>The provider's message id on success (FCM: "projects/…/messages/…").</summary>
+    public string? MessageId { get; }
+
+    public PushError? Error { get; }
+
+    /// <summary>True when the token is invalid or no longer registered: the caller should delete it.</summary>
+    public bool ShouldRemoveToken { get; }
+
+    public override string ToString(); // "Failed: TokenNotRegistered" — never the recipient
+}
+
+/// <summary>What went wrong, in provider-neutral terms. Messages are safe to show and log.</summary>
+public sealed class PushError
+{
+    /// <summary>Creates an error. <see cref="IsRetryable"/> defaults from the category.</summary>
+    public PushError(PushErrorCategory category, string message);
+
+    public PushErrorCategory Category { get; }
+
+    /// <summary>A short, safe description chosen by the library or provider. Never contains tokens, secrets or content.</summary>
+    public string Message { get; }
+
+    /// <summary>The provider's own error code, e.g. "Unregistered", for diagnostics.</summary>
+    public string? ProviderCode { get; init; }
+
+    /// <summary>Whether sending the same message again later may succeed.</summary>
+    public bool IsRetryable { get; init; }
+
+    /// <summary>How long the provider asked to wait before retrying, if it said.</summary>
+    public TimeSpan? RetryAfter { get; init; }
+
+    /// <summary>
+    /// True when the provider or its SDK already retried this failure. The library then does not retry it again,
+    /// so requests are not multiplied.
+    /// </summary>
+    public bool ProviderRetried { get; init; }
+}
+
+/// <summary>Kinds of failure. See docs/architecture.md section 6 for defaults and provider mappings.</summary>
+public enum PushErrorCategory
+{
+    Unknown = 0,
+    InvalidRequest,
+    NotSupported,
+    AuthenticationFailed,
+    AuthorizationFailed,
+    InvalidToken,
+    TokenNotRegistered,
+    RateLimited,
+    ProviderUnavailable,
+    NetworkFailure,
+    Timeout,
+    ProviderRejected,
+}
+```
+
+Why classes, not records, for results: results are produced by the library and read by callers; record `with` and
+value equality add nothing, and a record's generated `ToString()` would print the recipient token.
+
+`PushErrorCategory` has no `Cancelled` (cancellation is an exception) and no `PartialFailure` (that is a result shape:
+`IsPartialFailure`). New categories may be added in minor versions; callers should handle unknown values as `Unknown`.
+
+## 5. Provider contract
+
+```csharp
+namespace Hexta.PushCampaigns;
+
+/// <summary>
+/// Implemented by provider packages. Registered as a singleton; must be thread-safe.
+/// The service validates, de-duplicates, chunks and retries; a provider only maps and sends.
+/// </summary>
+public interface IPushNotificationProvider
+{
+    /// <summary>Short provider name for results, logs and metrics, e.g. "Firebase".</summary>
+    string Name { get; }
+
+    /// <summary>Which target types this provider can send to.</summary>
+    PushProviderCapabilities Capabilities { get; }
+
+    /// <summary>Most device tokens accepted in one <see cref="SendAsync"/> call (FCM: 500).</summary>
+    int MaxDevicesPerRequest { get; }
+
+    /// <summary>
+    /// Sends a notification that has already been validated. The target is a <see cref="DeviceTarget"/>,
+    /// a <see cref="DeviceListTarget"/> with at most <see cref="MaxDevicesPerRequest"/> distinct tokens,
+    /// a <see cref="TopicTarget"/> or a <see cref="ConditionTarget"/>, as allowed by <see cref="Capabilities"/>.
+    /// Returns exactly one delivery per recipient, in order. Provider errors are returned, not thrown;
+    /// cancellation throws <see cref="OperationCanceledException"/>.
+    /// </summary>
+    Task<IReadOnlyList<PushDelivery>> SendAsync(PushNotification notification, CancellationToken cancellationToken);
+}
+
+[Flags]
+public enum PushProviderCapabilities
+{
+    None = 0,
+    Devices = 1,
+    DeviceLists = 2,
+    Topics = 4,
+    Conditions = 8,
+}
+
+/// <summary>
+/// An extra validation rule, run before every send. Providers register their limits this way;
+/// applications can add their own. Registered as a singleton; must be thread-safe and fast (no I/O).
+/// </summary>
+public interface IPushNotificationValidator
+{
+    /// <summary>Returns null when the notification is valid, or an error (category InvalidRequest) when not.</summary>
+    PushError? Validate(PushNotification notification);
+}
+```
+
+Why one `SendAsync` and no batch method in the provider: see architecture.md section 3 (FCM's batch is one HTTP
+request per message anyway). If a future provider has a real multi-message request, a batch method can be added as a
+default interface method without breaking existing providers.
+
+Why `Task<IReadOnlyList<PushDelivery>>` and not `PushSendResult`: the service builds the result (counts, provider
+name, merging retried attempts); the provider only reports per-recipient outcomes.
+
+## 6. Dependency injection and options
+
+```csharp
+namespace Microsoft.Extensions.DependencyInjection;
+
+public static class PushCampaignsServiceCollectionExtensions
+{
+    /// <summary>Registers the push service with default options. Safe to call more than once.</summary>
+    public static PushCampaignsBuilder AddPushCampaigns(this IServiceCollection services);
+
+    /// <summary>Registers the push service and configures options in code.</summary>
+    public static PushCampaignsBuilder AddPushCampaigns(
+        this IServiceCollection services, Action<PushCampaignsOptions> configure);
+
+    /// <summary>Registers the push service and binds options from a configuration section (e.g. "PushCampaigns").</summary>
+    public static PushCampaignsBuilder AddPushCampaigns(
+        this IServiceCollection services, IConfiguration configuration);
+}
+```
+
+```csharp
+namespace Hexta.PushCampaigns;
+
+/// <summary>Configures push campaigns after <c>AddPushCampaigns()</c>. Provider packages add extension methods to it.</summary>
+public sealed class PushCampaignsBuilder
+{
+    public IServiceCollection Services { get; }
+
+    /// <summary>
+    /// Registers the provider (singleton). For provider packages. Only one provider may be registered;
+    /// a second one fails at start-up (options validation, OptionsValidationException).
+    /// </summary>
+    public PushCampaignsBuilder AddProvider<TProvider>() where TProvider : class, IPushNotificationProvider;
+
+    /// <summary>Adds a validation rule (singleton). Adding the same type twice registers it once.</summary>
+    public PushCampaignsBuilder AddValidator<TValidator>() where TValidator : class, IPushNotificationValidator;
+}
+
+/// <summary>Core options. Validated at start-up.</summary>
+public sealed class PushCampaignsOptions
+{
+    /// <summary>Default configuration section name: "PushCampaigns".</summary>
+    public const string SectionName = "PushCampaigns";
+
+    /// <summary>Provider calls running at once per SendAsync/SendBatchAsync call. 1–64, default 4.</summary>
+    public int MaxConcurrency { get; set; } = 4;
+
+    /// <summary>Tokens per provider call; capped at the provider's maximum. 1–10,000, default 500.</summary>
+    public int ChunkSize { get; set; } = 500;
+
+    /// <summary>Most tokens in one DeviceListTarget. 1–1,000,000, default 10,000.</summary>
+    public int MaxDevicesPerSend { get; set; } = 10_000;
+
+    /// <summary>Most notifications in one SendBatchAsync call. 1–100,000, default 1,000.</summary>
+    public int MaxNotificationsPerBatch { get; set; } = 1_000;
+
+    /// <summary>Time limit for one provider call. 1 s–10 min, default 60 s.</summary>
+    public TimeSpan AttemptTimeout { get; set; } = TimeSpan.FromSeconds(60);
+
+    public PushRetryOptions Retry { get; set; } = new();
+}
+
+/// <summary>Retry options for transient failures. See docs/adr/0004-resilience.md.</summary>
+public sealed class PushRetryOptions
+{
+    /// <summary>Retries after the first attempt. 0 turns retry off. 0–10, default 2.</summary>
+    public int MaxRetries { get; set; } = 2;
+
+    /// <summary>First backoff step; doubles each retry, with jitter. Default 1 s.</summary>
+    public TimeSpan BaseDelay { get; set; } = TimeSpan.FromSeconds(1);
+
+    /// <summary>Longest wait before a retry. A provider Retry-After longer than this is not waited for in-process. Default 30 s.</summary>
+    public TimeSpan MaxRetryDelay { get; set; } = TimeSpan.FromSeconds(30);
+
+    /// <summary>Retry timed-out attempts. Off by default: the message may already have been delivered.</summary>
+    public bool RetryOnTimeout { get; set; }
+}
+```
+
+What `AddPushCampaigns` registers (all `TryAdd*`): `IPushNotificationService` (singleton), the built-in validator,
+`TimeProvider.System` (if none), options with `ValidateOnStart()`, and a start-up check that exactly one
+`IPushNotificationProvider` is registered.
+
+Options validation uses a hand-written `IValidateOptions<T>` (no DataAnnotations: it needs reflection and trimming
+annotations, and the rules include cross-field checks).
+
+### Firebase package
+
+```csharp
+namespace Hexta.PushCampaigns.Firebase;
+
+/// <summary>Firebase Cloud Messaging settings. Exactly one credential source must be set.</summary>
+public sealed class FirebasePushOptions
+{
+    /// <summary>Default configuration section name: "PushCampaigns:Firebase".</summary>
+    public const string SectionName = "PushCampaigns:Firebase";
+
+    /// <summary>Firebase / Google Cloud project id. Optional when the credential contains it.</summary>
+    public string? ProjectId { get; set; }
+
+    /// <summary>
+    /// Service-account key JSON, or base64 of it (handy in environment variables). A secret: supply it from a
+    /// secret store or environment variable, never from a committed file.
+    /// </summary>
+    public string? CredentialJson { get; set; }
+
+    /// <summary>Path to a service-account key file.</summary>
+    public string? CredentialFile { get; set; }
+
+    /// <summary>Use Application Default Credentials (GOOGLE_APPLICATION_CREDENTIALS, workload identity, gcloud).</summary>
+    public bool UseApplicationDefaultCredentials { get; set; }
+
+    /// <summary>A credential created in code (for example from a secret manager client). Not bindable from configuration.</summary>
+    public GoogleCredential? Credential { get; set; }
+
+    /// <summary>Validate messages with FCM without delivering them. For tests and staging.</summary>
+    public bool DryRun { get; set; }
+
+    /// <summary>Data key that receives <see cref="PushNotification.Link"/> for mobile apps. Default "link"; null to skip.</summary>
+    public string? LinkDataKey { get; set; } = "link";
+}
+```
+
+```csharp
+namespace Microsoft.Extensions.DependencyInjection;
+
+public static class FirebasePushCampaignsBuilderExtensions
+{
+    /// <summary>Uses Firebase Cloud Messaging, with options bound from a configuration section.</summary>
+    public static PushCampaignsBuilder AddFirebase(this PushCampaignsBuilder builder, IConfiguration configuration);
+
+    /// <summary>Uses Firebase Cloud Messaging, with options set in code.</summary>
+    public static PushCampaignsBuilder AddFirebase(this PushCampaignsBuilder builder, Action<FirebasePushOptions> configure);
+
+    /// <summary>
+    /// Uses Firebase Cloud Messaging through a FirebaseApp the application already created (for example, one it
+    /// also uses for Firebase Auth). The library never deletes this app.
+    /// </summary>
+    public static PushCampaignsBuilder AddFirebase(
+        this PushCampaignsBuilder builder, FirebaseApp app, Action<FirebasePushOptions>? configure = null);
+}
+```
+
+`AddFirebase` registers the provider (`AddProvider<FirebasePushProvider>()`), the FCM validator
+(`AddValidator<FirebaseLimitsValidator>()`), the internal client holder, and `FirebasePushOptions` with
+`ValidateOnStart()`. Options validation checks exactly one credential source (none needed when an app is passed in),
+that `CredentialFile` exists, and that `CredentialJson` parses as a service-account key — without putting any of
+it in the error message.
+
+## 7. Configuration three ways
+
+`appsettings.json` (no secrets in it):
+
+```json
+{
+  "PushCampaigns": {
+    "MaxConcurrency": 4,
+    "Retry": { "MaxRetries": 2 },
+    "Firebase": {
+      "ProjectId": "my-project-id",
+      "UseApplicationDefaultCredentials": true
+    }
+  }
+}
+```
+
+Environment variables (the key comes from the deployment's secret store):
+
+```bash
+PushCampaigns__Firebase__ProjectId=my-project-id
+PushCampaigns__Firebase__CredentialJson=<base64 of the service-account key, injected by the secret store>
+```
+
+Code:
+
+```csharp
+builder.Services.AddPushCampaigns(options => options.MaxConcurrency = 2)
+    .AddFirebase(options =>
+    {
+        options.ProjectId = "my-project-id";
+        options.Credential = credentialFromMySecretManager; // a GoogleCredential
+    });
+```
+
+## 8. Usage examples
+
+All examples compile against the API above once it is implemented (phase 2–3); the sample project will contain them.
+
+### Registration (Minimal API)
+
+```csharp
+var builder = WebApplication.CreateBuilder(args);
+
+builder.Services.AddPushCampaigns(builder.Configuration.GetSection(PushCampaignsOptions.SectionName))
+    .AddFirebase(builder.Configuration.GetSection(FirebasePushOptions.SectionName));
+
+var app = builder.Build();
+```
+
+### Single device
+
+```csharp
+app.MapPost("/orders/{orderNumber}/ready", async (
+    string orderNumber, DeviceTokenStore tokens, IPushNotificationService push, CancellationToken cancellationToken) =>
+{
+    var token = await tokens.GetForCustomerAsync(orderNumber, cancellationToken);
+
+    var result = await push.SendAsync(
+        PushNotification.ToDevice(token, title: "Order ready", body: $"Your order #{orderNumber} is packed"),
+        cancellationToken);
+
+    if (result.Deliveries is [{ ShouldRemoveToken: true }])
+    {
+        await tokens.DeleteAsync(token, cancellationToken);
+    }
+
+    return result.Succeeded ? Results.Ok() : Results.Problem(result.Error!.Message);
+});
+```
+
+### Many devices
+
+```csharp
+IReadOnlyList<string> tokens = await deviceStore.GetActiveTokensAsync(cancellationToken); // e.g. 1,200 tokens
+
+var result = await push.SendAsync(
+    PushNotification.ToDevices(tokens, title: "Weekend offer", body: "20% off all items until Sunday"),
+    cancellationToken);
+// The library sends 3 chunks (500, 500, 200), at most MaxConcurrency at a time.
+
+logger.LogInformation("Offer sent: {Succeeded} delivered, {Failed} failed", result.SucceededCount, result.FailedCount);
+
+var deadTokens = result.Deliveries.Where(d => d.ShouldRemoveToken).Select(d => d.Recipient).ToList();
+await deviceStore.DeleteAsync(deadTokens, cancellationToken);
+```
+
+### Topic
+
+```csharp
+var result = await push.SendAsync(
+    PushNotification.ToTopic("offers", title: "New arrivals", body: "See what came in this week")
+        with { ImageUrl = new Uri("https://cdn.example.com/arrivals.jpg") },
+    cancellationToken);
+```
+
+### Batch (different messages)
+
+```csharp
+var notifications = customers
+    .Select(customer => PushNotification.ToDevice(customer.DeviceToken,
+        title: "Payment received",
+        body: $"We received {customer.LastPayment.ToString("C", customer.Culture)}. Thank you!"))
+    .ToList();
+
+PushBatchResult batch = await push.SendBatchAsync(notifications, cancellationToken);
+
+for (var index = 0; index < batch.Results.Count; index++)
+{
+    if (!batch.Results[index].Succeeded)
+    {
+        await outbox.MarkFailedAsync(customers[index].Id, batch.Results[index].Error!, cancellationToken);
+    }
+}
+```
+
+### Data-only (silent)
+
+```csharp
+var result = await push.SendAsync(
+    PushNotification.ToDevice(token) with
+    {
+        Data = new Dictionary<string, string> { ["type"] = "sync", ["since"] = "2026-11-24T10:00:00Z" },
+        Apple = new ApplePushOptions { ContentAvailable = true },
+    },
+    cancellationToken);
+```
+
+### Notification plus data, with platform options
+
+```csharp
+var notification = PushNotification.ToDevice(token, title: "Invoice paid", body: "Invoice INV-1042 was paid") with
+{
+    Data = new Dictionary<string, string> { ["invoiceId"] = "1042" },
+    Link = new Uri("myapp://invoices/1042"),
+    Priority = PushPriority.High,
+    CollapseKey = "invoice-1042",
+    Android = new AndroidPushOptions { ChannelId = "payments" },
+    Apple = new ApplePushOptions { Badge = 1 },
+};
+
+var result = await push.SendAsync(notification, cancellationToken);
+```
+
+### Error handling
+
+```csharp
+try
+{
+    var result = await push.SendAsync(notification, cancellationToken);
+
+    foreach (var delivery in result.Deliveries.Where(d => !d.Succeeded))
+    {
+        switch (delivery.Error!.Category)
+        {
+            case PushErrorCategory.TokenNotRegistered or PushErrorCategory.InvalidToken:
+                await deviceStore.DeleteAsync(delivery.Recipient, cancellationToken);
+                break;
+
+            case PushErrorCategory.RateLimited or PushErrorCategory.ProviderUnavailable when delivery.Error.IsRetryable:
+                // The library already retried what it safely could. Try again later.
+                await scheduler.RetryLaterAsync(notification, delivery.Error.RetryAfter ?? TimeSpan.FromMinutes(5), cancellationToken);
+                break;
+
+            case PushErrorCategory.AuthenticationFailed or PushErrorCategory.AuthorizationFailed:
+                logger.LogError("Push credentials are wrong: {Message}", delivery.Error.Message);
+                break;
+        }
+    }
+
+    if (result.Error is { Category: PushErrorCategory.InvalidRequest } invalid)
+    {
+        return Results.BadRequest(invalid.Message); // e.g. "The message is larger than the provider allows (4,096 bytes)."
+    }
+}
+catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+{
+    // The caller went away; nothing to do.
+}
+```
+
+### Unit testing an application that sends pushes
+
+```csharp
+var push = Substitute.For<IPushNotificationService>();
+push.SendAsync(Arg.Any<PushNotification>(), Arg.Any<CancellationToken>())
+    .Returns(PushSendResult.Create("Fake", [PushDelivery.Success("token-1", messageId: "message-1")]));
+```
+
+`PushSendResult.Create` and `PushSendResult.Rejected` exist for exactly this (and for the library's own tests); they
+compute the counts from the deliveries, so a hand-built result can't be inconsistent.

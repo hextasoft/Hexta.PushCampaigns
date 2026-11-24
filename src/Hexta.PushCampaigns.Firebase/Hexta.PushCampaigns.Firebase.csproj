@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFrameworks>$(LibraryTargetFrameworks)</TargetFrameworks>
+    <RootNamespace>Hexta.PushCampaigns.Firebase</RootNamespace>
+    <IsPackable>true</IsPackable>
+    <Description>Firebase Cloud Messaging (FCM) provider for Hexta.PushCampaigns, built on the official Firebase Admin SDK for .NET.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Hexta.PushCampaigns\Hexta.PushCampaigns.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="FirebaseAdmin" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Hexta.PushCampaigns.Firebase.Tests" />
+  </ItemGroup>
+
+</Project>

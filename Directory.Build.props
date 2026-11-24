@@ -1,0 +1,50 @@
+<Project>
+
+  <!-- Shared settings for every project in the repository. -->
+  <PropertyGroup>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AnalysisLevel>latest-recommended</AnalysisLevel>
+    <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <Deterministic>true</Deterministic>
+    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+    <!-- Warnings fail the build in CI (GitHub Actions sets CI=true). Locally they stay warnings so
+         work in progress still builds; pass -p:TreatWarningsAsErrors=true to check as CI does. -->
+    <TreatWarningsAsErrors Condition="'$(CI)' == 'true'">true</TreatWarningsAsErrors>
+    <ContinuousIntegrationBuild Condition="'$(CI)' == 'true'">true</ContinuousIntegrationBuild>
+  </PropertyGroup>
+
+  <!-- Target frameworks of the published libraries and of the tests that cover them (ADR 0001). -->
+  <PropertyGroup>
+    <LibraryTargetFrameworks>net8.0;net10.0;net11.0</LibraryTargetFrameworks>
+  </PropertyGroup>
+
+  <!-- Package metadata. Only src/ projects set IsPackable=true. -->
+  <PropertyGroup>
+    <IsPackable>false</IsPackable>
+    <Authors>HextaSoft Digital Solutions</Authors>
+    <Company>HextaSoft Digital Solutions</Company>
+    <Product>Hexta.PushCampaigns</Product>
+    <Copyright>Copyright (c) 2026 HextaSoft Digital Solutions</Copyright>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageProjectUrl>https://github.com/hextasoft/Hexta.PushCampaigns</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/hextasoft/Hexta.PushCampaigns</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <PackageTags>push;notifications;push-notifications;fcm;firebase</PackageTags>
+    <PublishRepositoryUrl>true</PublishRepositoryUrl>
+    <EmbedUntrackedSources>true</EmbedUntrackedSources>
+    <IncludeSymbols>true</IncludeSymbols>
+    <SymbolPackageFormat>snupkg</SymbolPackageFormat>
+  </PropertyGroup>
+
+  <!-- Source Link is built into the .NET SDK (8 and later), so no package is referenced. It reads
+       the git commit and remote: it runs in CI, where packages are built from a pushed commit, and
+       local builds skip it so a clone without a remote builds without warnings. -->
+  <PropertyGroup Condition="'$(CI)' != 'true'">
+    <EnableSourceLink>false</EnableSourceLink>
+    <EnableSourceControlManagerQueries>false</EnableSourceControlManagerQueries>
+  </PropertyGroup>
+
+</Project>

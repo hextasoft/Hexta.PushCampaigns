@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFrameworks>$(LibraryTargetFrameworks)</TargetFrameworks>
+    <RootNamespace>Hexta.PushCampaigns</RootNamespace>
+    <IsPackable>true</IsPackable>
+    <Description>Provider-agnostic push notification delivery for .NET: send to a device, many devices, a topic or a batch, with validation, per-recipient results, retry and dependency injection. Add a provider package such as Hexta.PushCampaigns.Firebase.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" />
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
+    <PackageReference Include="Microsoft.Extensions.Options" />
+    <PackageReference Include="Microsoft.Extensions.Options.ConfigurationExtensions" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Hexta.PushCampaigns.Tests" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,333 @@
+# Architecture
+
+Status: **phase 1 design, 24 Nov 2026.** Nothing here is implemented yet beyond the empty projects that build. The
+public API is specified in [api-design.md](api-design.md); decisions are recorded in [adr/](adr/).
+
+## 1. What the library is
+
+Hexta.PushCampaigns sends push notifications from .NET applications. An application builds a `PushNotification`
+(content plus one target: a device, a list of devices, a topic or a condition), calls `IPushNotificationService`, and
+gets back a result with one entry per recipient. A provider package does the actual delivery; Firebase Cloud
+Messaging (FCM) is the first.
+
+It is a **delivery** library. Audiences, scheduling, quiet hours, frequency caps, storage of device tokens and open
+tracking belong to the application (or a later package), not here.
+
+## 2. Packages
+
+| Package | Contains | Depends on |
+|---|---|---|
+| `Hexta.PushCampaigns` | Public contracts **and** the core: notification model, targets, results and errors, validation, chunking, bounded concurrency, retry, options, DI registration, logging, tracing and metrics | `Microsoft.Extensions.DependencyInjection.Abstractions`, `.Logging.Abstractions`, `.Options`, `.Options.ConfigurationExtensions` |
+| `Hexta.PushCampaigns.Firebase` | The FCM provider: options, credential loading, Firebase app lifecycle, mapping to and from Firebase types, FCM validation rules, error mapping | `Hexta.PushCampaigns`, `FirebaseAdmin` |
+
+No `Hexta.PushCampaigns.Abstractions` package in v1 ([ADR 0002](adr/0002-package-split.md)). The contracts a provider
+author needs (`IPushNotificationProvider`, the model, `PushError`) live in the core package, which is small and
+pulls in only the Microsoft.Extensions abstractions every provider needs anyway. If a split is needed later, the
+types move with their namespaces unchanged and the core type-forwards them, so no consumer breaks.
+
+### Dependency map
+
+```
+ Application
+   │  references
+   ▼
+ Hexta.PushCampaigns.Firebase ──────────► FirebaseAdmin 3.7.1 ──► Google.Apis.Auth, Google.Api.Gax.Rest
+   │  references                                                   (Apache-2.0, Google)
+   ▼
+ Hexta.PushCampaigns ───────────────────► Microsoft.Extensions.DependencyInjection.Abstractions
+                                          Microsoft.Extensions.Logging.Abstractions
+                                          Microsoft.Extensions.Options
+                                          Microsoft.Extensions.Options.ConfigurationExtensions
+ (base class library only: System.Diagnostics.ActivitySource, System.Diagnostics.Metrics, TimeProvider)
+```
+
+Rules the build enforces by structure:
+
+- The core never references the Firebase package or any provider SDK. Firebase types never appear in the core's
+  public API.
+- The Firebase package's public API may expose Firebase or Google types only where they are the natural input
+  (a `GoogleCredential`, an existing `FirebaseApp`), never in results.
+- No Polly, no `Microsoft.Extensions.Resilience`, no `Microsoft.Extensions.Http`, no JSON library
+  ([ADR 0004](adr/0004-resilience.md)).
+
+Microsoft.Extensions versions follow the target framework: 8.0.x for net8.0, 10.0.x for net10.0, 11.0.x for net11.0
+(conditional groups in `Directory.Packages.props`). The 11.0 packages no longer contain a net8.0 build, and a
+net8.0 consumer should not be pushed onto 11.x packages by a library.
+
+### Target frameworks
+
+`net8.0;net10.0;net11.0` for both packages and their tests ([ADR 0001](adr/0001-target-frameworks.md)). All
+dependencies resolve for all three: `FirebaseAdmin` 3.7.1 ships `lib/net6.0` (plus `netstandard2.0`, `net462`), which
+each of the three uses; the Microsoft.Extensions packages ship per-framework builds. Verified by restoring and
+building all three on 24 Nov 2026 with SDK 11.0.100 and zero warnings.
+
+.NET 8 reached end of support on 10 Nov 2026; ADR 0001 records the recommendation to drop net8.0 before 1.0.0.
+
+## 3. Components and flow
+
+```
+IPushNotificationService (PushNotificationService, internal)
+  1. Argument checks ─────────────── null → ArgumentNullException (programming error)
+  2. Validation ──────────────────── built-in rules + every registered IPushNotificationValidator
+                                     (the Firebase package registers FCM's limits this way)
+                                     → InvalidRequest result, no provider call
+  3. Capability check ────────────── target not supported by the provider → NotSupported result
+  4. Planning ───────────────────── device lists: drop empty/duplicate tokens (reported per token),
+                                     split into chunks of min(options.ChunkSize, provider.MaxDevicesPerRequest)
+  5. Execution ──────────────────── chunks and batch items run with bounded concurrency
+                                     (SemaphoreSlim, options.MaxConcurrency), each attempt with a timeout
+  6. Retry ──────────────────────── only failed recipients whose error is retryable and not already
+                                     retried by the provider; backoff with jitter, Retry-After honoured
+  7. Result ─────────────────────── PushSendResult with one PushDelivery per recipient, in input order
+  8. Logging / tracing / metrics ── summary per send; never tokens or content
+              │
+              ▼
+IPushNotificationProvider (FirebasePushProvider, internal)
+  maps PushNotification → FirebaseAdmin.Messaging.Message / MulticastMessage
+  calls SendAsync / SendEachForMulticastAsync
+  maps each response or FirebaseMessagingException → PushDelivery / PushError
+```
+
+The provider contract is one method. Batches of different notifications are fanned out by the core, not by the
+provider: in the current Firebase Admin SDK a "batch" (`SendEachAsync`) is one HTTP request per message
+(the single-request `SendAllAsync` is obsolete), so a provider-level batch method would add surface without saving
+requests. Multicast stays in the contract because other providers (and FCM's own `SendEachForMulticastAsync`)
+can take many devices in one call.
+
+## 4. Lifetimes and ownership
+
+| Service | Lifetime | Why |
+|---|---|---|
+| `IPushNotificationService` → `PushNotificationService` | Singleton | Stateless; holds only the provider, validators, options, logger and `TimeProvider`. No request data kept between calls |
+| `IPushNotificationProvider` → `FirebasePushProvider` | Singleton | Holds the one Firebase client for the configuration; creating it per request would re-read credentials and leak HTTP clients |
+| `FirebaseClientHolder` (internal) | Singleton, `IDisposable` | Owns the `FirebaseApp` it creates; the container disposes it at shutdown |
+| `IPushNotificationValidator` implementations | Singleton (`TryAddEnumerable`) | Pure functions of the notification |
+| `IOptions<PushCampaignsOptions>`, `IOptions<FirebasePushOptions>` | Options pattern | Read once; `ValidateOnStart` |
+| `TimeProvider` | `TryAddSingleton(TimeProvider.System)` | Tests replace it to run retries without real waits |
+
+Ownership rules:
+
+- The library disposes only what it created. A `FirebaseApp` the library created (from credentials in options) is
+  deleted when the container is disposed. A `FirebaseApp` the application passes in is never deleted by the library.
+- No static mutable state. The Firebase SDK keeps a process-wide registry of apps by name; the library creates its
+  app under a name that is unique per container ([ADR 0006](adr/0006-firebase-client-lifecycle.md)), so two hosts in
+  one process (integration tests, `WebApplicationFactory`) never collide, and it never touches
+  `FirebaseApp.DefaultInstance`.
+- Registrations use `TryAdd*`, so calling `AddPushCampaigns()` twice is harmless. Registering a second provider throws
+  at start-up with a clear message: v1 supports exactly one provider per container (section 11, open question 3).
+- `IOptions` (not `IOptionsMonitor`): credentials are read once. Rotating a service-account key needs an application
+  restart; Application Default Credentials and workload identity rotate on their own.
+
+## 5. Threading and concurrency model
+
+- Every public operation is `async`, returns `Task<T>`, and takes a `CancellationToken`. No `ValueTask` (no measured
+  benefit), no `Task.Run`, no blocking on async code, no fire-and-forget tasks, no timers, no background threads.
+- Shared services are immutable after construction and safe to call from many threads at once.
+- **Bounded concurrency.** One `SemaphoreSlim` per call (not shared, not static) limits how many provider calls run
+  at once (`MaxConcurrency`, default 4). The total number of in-flight HTTP requests to FCM is at most
+  `MaxConcurrency × ChunkSize`, because the Firebase SDK starts one request per token inside a multicast call
+  (`Task.WhenAll` over the chunk, verified in the SDK source). With defaults (4 × 500) that is 2,000; applications
+  that need less lower either value. This is documented next to the options.
+- No unbounded collections: the result list is sized to the input; chunks are created lazily as slots free up.
+  Inputs are capped (`MaxDevicesPerSend`, `MaxNotificationsPerBatch`) so a single call cannot allocate without limit.
+- Firebase client creation is lazy and thread-safe (a lock with a double-checked field): many first sends at
+  once create exactly one app. If creation fails, nothing is cached (unlike `Lazy<T>`, which would keep the
+  exception for ever); the next send tries again, and each failure is logged ([ADR 0006](adr/0006-firebase-client-lifecycle.md)).
+
+## 6. Error taxonomy
+
+Expected outcomes are results; programming and configuration errors are exceptions; cancellation is
+`OperationCanceledException` ([ADR 0003](adr/0003-results-vs-exceptions.md)).
+
+| Situation | Surfaces as |
+|---|---|
+| `null` argument | `ArgumentNullException` |
+| Invalid options (missing credentials, bad numbers) | `OptionsValidationException` at start-up (`ValidateOnStart`) |
+| No provider registered, or two providers | `OptionsValidationException` at start-up (the core options validator counts registered providers) |
+| Notification fails validation (too long, bad topic, reserved data key, payload too big) | Result, category `InvalidRequest` |
+| Target type the provider cannot send to | Result, category `NotSupported` |
+| One token empty/duplicate/malformed inside a list | That recipient's result, category `InvalidToken`; others still sent |
+| Provider rejects a recipient (unregistered token, quota, unavailable…) | That recipient's result with a mapped category |
+| Caller cancels | `OperationCanceledException` (sends already finished are not reported) |
+| Per-attempt timeout (caller did not cancel) | Result, category `Timeout` |
+| Unexpected exception from the provider SDK that is not a provider error | Propagates (never hidden) |
+
+Error categories (`PushErrorCategory`) and their defaults:
+
+| Category | `IsRetryable` | Retried in-process by default |
+|---|---|---|
+| `InvalidRequest` | No | No |
+| `NotSupported` | No | No |
+| `AuthenticationFailed` | No | No |
+| `AuthorizationFailed` | No | No |
+| `InvalidToken` | No | No |
+| `TokenNotRegistered` | No | No |
+| `RateLimited` | Yes | Yes, if the wait (Retry-After) is within `MaxRetryDelay` |
+| `ProviderUnavailable` | Yes | Yes, unless the provider already retried it |
+| `NetworkFailure` | Yes | Yes, unless the provider already retried it |
+| `Timeout` | Yes | Only if `RetryOnTimeout` is on (off by default: the message may have been delivered) |
+| `ProviderRejected` | No | No |
+| `Unknown` | No | No |
+
+`PushDelivery.ShouldRemoveToken` is true for `InvalidToken` and `TokenNotRegistered`, so the caller knows which stored
+tokens to delete.
+
+Firebase mapping (verified against the SDK's `MessagingErrorCode` and the FCM error-code page):
+
+| FCM | HTTP | Category | Notes |
+|---|---|---|---|
+| `Unregistered` | 404 | `TokenNotRegistered` | App uninstalled or token expired: delete it |
+| `SenderIdMismatch` | 403 | `InvalidToken` | Token belongs to another Firebase project: never deliverable with these credentials |
+| `InvalidArgument` | 400 | `ProviderRejected` | Could be a bad token or a bad payload; FCM does not say which in a structured way, so tokens are **not** marked for removal (removing on a payload bug would wipe valid tokens) |
+| `QuotaExceeded` | 429 | `RateLimited` | `RetryAfter` = header, or 60 s if absent (FCM asks for at least 1 minute) |
+| `Unavailable` | 503 | `ProviderUnavailable` | SDK already retried up to 4 times → `ProviderRetried = true` |
+| `Internal` | 500 | `ProviderUnavailable` | SDK does **not** retry 500 → eligible for our retry |
+| `ThirdPartyAuthError` | 401 | `AuthenticationFailed` | APNs certificate or Web Push key missing/invalid in the Firebase project |
+| No messaging code, HTTP 401/403 | | `AuthenticationFailed` / `AuthorizationFailed` | Service account wrong or lacks permission |
+| Transport failure (`HttpRequestException` inside) | | `NetworkFailure` | SDK already retried → `ProviderRetried = true` |
+
+Error messages in results are fixed, safe strings chosen by the library (for example "The device token is no longer
+registered."). They never contain tokens, credentials, payload content or raw exception text. The provider's own
+code (`"Unregistered"`) is kept in `PushError.ProviderCode` for diagnostics.
+
+## 7. Resilience
+
+Details and the comparison with Polly are in [ADR 0004](adr/0004-resilience.md). In short:
+
+- A small built-in retry in the core (one internal class), no new dependency.
+- Retries **only failed recipients**, not the whole multicast, so successful devices never get a second copy.
+- Retries only errors that are `IsRetryable` and not `ProviderRetried`. The Firebase Admin SDK already retries
+  HTTP 503 and low-level I/O errors up to 4 times with exponential backoff, honouring `Retry-After` up to 30 s (verified
+  in its source, `RetryOptions.Default`; not configurable from outside the SDK). The Firebase provider marks those
+  failures `ProviderRetried`, so requests are never multiplied (4 × ours).
+- Exponential backoff with full jitter: `delay = random(0, min(MaxRetryDelay, BaseDelay × 2^attempt))`; when the
+  provider gives `RetryAfter`, wait exactly that instead. If `RetryAfter` is longer than `MaxRetryDelay`, don't retry
+  in-process: return the result with `IsRetryable = true` and `RetryAfter` set, so a scheduler can try later.
+- Defaults: `MaxRetries = 2`, `BaseDelay = 1 s`, `MaxRetryDelay = 30 s`, `AttemptTimeout = 60 s` (long enough to let the SDK finish its own 503 retries), `RetryOnTimeout =
+  false`. `MaxRetries = 0` turns retry off. No infinite retries (validated range 0–10).
+- Waits use `TimeProvider` and the caller's token: cancellation stops waiting and retrying at once.
+- **At-least-once delivery.** A timeout or a dropped connection can mean the message was delivered. The library does
+  not retry timeouts by default and documents that callers who turn it on should set `CollapseKey` (Android
+  `collapse_key`, APNs `apns-collapse-id`, Web Push `Topic`) so a duplicate replaces the first on the device.
+
+## 8. Validation
+
+Two layers, both before any provider call:
+
+1. **Core rules** (provider-neutral): a target is present; token strings are not empty or whitespace and have no
+   control characters; device lists are within `MaxDevicesPerSend` and are de-duplicated (duplicates reported, not
+   sent twice); topic names are not empty; data keys are not empty; data values are not null; `TimeToLive` is not
+   negative; `ImageUrl` and `Link` are absolute `https` URIs; a notification has a title or body, or data, or is explicitly data-only.
+2. **Provider rules** via `IPushNotificationValidator`. The Firebase package registers one for FCM's limits:
+   payload at most 4,096 bytes (2,048 for topic sends, per the FCM error-code page), reserved data keys (`from`,
+   `message_type`, keys starting with `google.` or `gcm.`), topic name pattern `^[a-zA-Z0-9-_.~%]+$` (the SDK's own
+   check), TTL at most 4 weeks, condition syntax not empty.
+
+Applications can register their own `IPushNotificationValidator` (for example "titles must be in the approved
+list"). No validation framework is used: the rules are a few dozen lines and FluentValidation would add a
+dependency to every consumer.
+
+## 9. Provider extension points
+
+- A new provider implements `IPushNotificationProvider` (one method, three properties) and adds a
+  `PushCampaignsBuilder` extension method that calls `builder.AddProvider<TProvider>()`. Nothing in the core changes.
+- Capabilities are declared, not discovered by failure: `PushProviderCapabilities` (flags: `Devices`, `DeviceLists`,
+  `Topics`, `Conditions`) and `MaxDevicesPerRequest`. The core returns `NotSupported` for a target the provider can't
+  send to; it never silently drops.
+- Provider-wide settings that don't belong in the shared model (credentials, dry run, the data key used for links)
+  go in the provider's own options class. A per-notification escape hatch for FCM fields the shared model doesn't
+  cover (a callback that edits the built Firebase message) is **not** in v1: the SDK builds a different type for
+  multicast sends, so the hook would either be two callbacks or force one-request-per-token building. Added only if
+  a real need appears (open question 7).
+
+## 10. Logging and observability
+
+- `Microsoft.Extensions.Logging` with source-generated `[LoggerMessage]` methods (no boxing, no string formatting when
+  the level is off). Category names: `Hexta.PushCampaigns` and `Hexta.PushCampaigns.Firebase`.
+- What is logged: provider name, operation (`device`, `devices`, `topic`, `condition`, `batch`), counts (recipients,
+  succeeded, failed by category), retry attempts and waits, duration, Firebase app creation and deletion.
+- Levels: `Debug` per send summary; `Information` per batch summary; `Warning` when some recipients failed or retries
+  were exhausted; `Error` for unexpected exceptions and Firebase initialisation failures. No per-recipient logs above
+  `Trace`.
+- **Never logged:** device tokens, topic and condition strings (they can be personal, such as `user-123`), credentials,
+  access tokens, titles, bodies, data values. Exceptions from the SDK are logged with their type and the FCM error code,
+  not the message text, because FCM messages can echo the token.
+- Tracing: one `ActivitySource` named `Hexta.PushCampaigns`; one activity per `SendAsync`/`SendBatchAsync` with tags
+  `push.provider`, `push.target.kind`, `push.recipients`, `push.failed`. Costs nothing when nobody listens.
+- Metrics: one `Meter` named `Hexta.PushCampaigns`: counter `hexta.push.deliveries` (tags: provider, outcome,
+  error category), counter `hexta.push.retries`, histogram `hexta.push.send.duration` (seconds). Created through
+  `IMeterFactory` when the container has one (so meters are disposed with the container), otherwise not recorded.
+- Both live in the base class library, so OpenTelemetry stays optional: consumers add
+  `.AddSource("Hexta.PushCampaigns")` / `.AddMeter("Hexta.PushCampaigns")`.
+
+## 11. Security
+
+- No credentials in code or the repository. The Firebase provider takes credentials from options bound to
+  configuration (service-account JSON from a secret store or environment variable, or a file path), from a
+  `GoogleCredential` given in code, or from Application Default Credentials. Documented: use a service account with
+  only the **Firebase Cloud Messaging API Admin** role (`roles/firebasecloudmessaging.admin`), rotate keys, prefer
+  workload identity where available.
+- Credential JSON is parsed once into a `GoogleCredential` and the string is not kept by the library; options classes
+  override nothing that would print it, and validation messages never include it.
+- Inputs are capped (token count, payload size) before any allocation proportional to them.
+- No deserialisation of external data. Data payload values are strings; the library never serialises arbitrary
+  objects.
+- Results carry safe messages only; raw SDK exceptions are not exposed in results.
+
+## 12. Testing approach (phases 2–5)
+
+- Core: unit tests against a fake `IPushNotificationProvider` (NSubstitute, or a small hand-written fake where
+  ordering and concurrency must be observed). `TimeProvider` is replaced with a fake clock so retry tests don't wait.
+- Firebase: the provider talks to the SDK through one internal seam (`IFirebaseMessagingClient`, two methods
+  mirroring `SendAsync` and `SendEachForMulticastAsync`) so mapping and error handling are tested without Firebase.
+  `FirebaseMessagingException` has no public constructor; tests build them through the SDK's public error path where
+  possible, or the seam returns library-level outcomes. This is settled in phase 3.
+- Integration tests with a real Firebase project are off by default, enabled only by environment variables, and use
+  `DryRun = true` (FCM validates but delivers nothing) unless a dedicated test token is supplied.
+
+## 13. Open questions (need a decision before phase 2)
+
+1. **Drop net8.0 before 1.0.0?** .NET 8 left support on 10 Nov 2026. Recommendation: ship 1.0.0 for net10.0 and
+   net11.0 only (ADR 0001). Kept for now.
+2. **Firebase Installation IDs (FIDs).** FirebaseAdmin 3.6.0 (8 Jul 2026) deprecated `Message.Token` and
+   `MulticastMessage.Tokens` in favour of `Fid`/`Fids`. Registration tokens still work. Proposal: v1 sends to
+   registration tokens (what apps have today; the SDK call is wrapped with a documented `#pragma` for CS0618), and
+   adds an `InstallationTarget` later without breaking anything (the target hierarchy allows new types). Needs a
+   decision on when client apps will move to FIDs.
+3. **Multiple Firebase projects in one application** (named configurations). v1 proposal: one provider, one
+   project per container. A product with several Firebase projects would need named providers (a resolver) — added
+   only when a real need appears.
+4. **Deep links.** FCM has no single cross-platform link field. Proposal: `PushNotification.Link` maps to
+   `webpush.fcm_options.link` and is also copied into the data payload under a configurable key (default `link`),
+   which the app's tap handler reads. Alternative: no `Link` in the core model; apps put it in `Data` themselves.
+5. **`InvalidArgument` handling.** Proposal above treats it as `ProviderRejected` (tokens kept). Some libraries treat
+   it as an invalid token. Confirm.
+6. **Default concurrency.** `MaxConcurrency = 4`, `ChunkSize = 500` gives up to 2,000 in-flight requests to FCM.
+   Lower defaults are safer for small servers; confirm.
+7. **Per-notification Firebase extras** (a callback that edits the built FCM message, for fields the shared model
+   lacks such as Android `visibility` or APNs `interruption-level`). Not in v1 (section 9). Confirm the first
+   consuming application needs nothing beyond the shared model.
+
+## 14. Sources (checked 24 Nov 2026)
+
+- FirebaseAdmin package versions and contents: https://api.nuget.org/v3-flatcontainer/firebaseadmin/index.json and
+  the 3.7.1 `.nuspec` / `.nupkg` (latest stable **3.7.1**, published 11–12 Nov 2026; `lib/net462`, `lib/net6.0`,
+  `lib/netstandard2.0`; Apache-2.0; depends on Google.Api.Gax.Rest 4.15.2, Google.Apis.Auth 1.77.0)
+- Firebase Admin .NET release notes: https://firebase.google.com/support/release-notes/admin/dotnet
+  (3.7.1: 11 Nov 2026; 3.7.0: topic management moved to the v1 API; 3.6.0: `Token`/`Tokens` deprecated, `Fid`/`Fids`
+  added; 3.4.0: net6.0/7.0 support deprecated; 2.4.0: `SendEachAsync`/`SendEachForMulticastAsync` added as
+  replacements for `SendAllAsync`/`SendMulticastAsync`; 1.9.1: automatic retries for I/O errors and HTTP 503)
+- Sending with the Admin SDK (500 messages / 500 tokens per call): https://firebase.google.com/docs/cloud-messaging/send/admin-sdk
+- FCM error codes, HTTP statuses and retry guidance (Retry-After, at least 1 minute for 429, payload 4,096 / 2,048 bytes):
+  https://firebase.google.com/docs/cloud-messaging/error-codes
+- FCM v1 message resource (reserved data keys, TTL max 4 weeks, at most 4 collapse keys, `fid` field, `token`
+  deprecated): https://firebase.google.com/docs/reference/fcm/rest/v1/projects.messages
+- Firebase Admin .NET source at the 3.7.1 commit `7088f71`:
+  https://github.com/firebase/firebase-admin-dotnet — `FirebaseApp.cs` (process-wide app registry under a lock,
+  `ArgumentException` on duplicate names, `Delete()`), `Messaging/FirebaseMessagingClient.cs` (500-message limit,
+  `Task.WhenAll` per message, `RetryOptions.Default`), `Util/RetryOptions.cs` (internal; 4 retries, 30 s max wait),
+  `Util/RetryHttpClientInitializer.cs` (Retry-After aware), `Messaging/FirebaseMessaging.cs` (`[Obsolete]` on
+  `SendAllAsync`/`SendMulticastAsync`), `Messaging/Message.cs` (topic pattern)
+- Google API client default retry predicates (503 only; all exceptions except cancellation):
+  https://github.com/googleapis/google-api-dotnet-client/blob/main/Src/Support/Google.Apis.Core/Http/BackOffHandler.cs
+- .NET support dates: https://dotnet.microsoft.com/en-us/platform/support/policy/dotnet-core

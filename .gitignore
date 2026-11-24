@@ -1,0 +1,25 @@
+# Build output
+bin/
+obj/
+artifacts/
+TestResults/
+*.nupkg
+*.snupkg
+coverage*/
+*.coverage
+*.coveragexml
+
+# IDE and user files
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+*.DotSettings.user
+
+# Local secrets: never commit credentials
+*.secrets.json
+service-account*.json
+*firebase-adminsdk*.json
+appsettings.*.local.json
+.env

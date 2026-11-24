@@ -1,0 +1,20 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Hexta.PushCampaigns/Hexta.PushCampaigns.csproj" />
+    <Project Path="src/Hexta.PushCampaigns.Firebase/Hexta.PushCampaigns.Firebase.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Hexta.PushCampaigns.Tests/Hexta.PushCampaigns.Tests.csproj" />
+    <Project Path="tests/Hexta.PushCampaigns.Firebase.Tests/Hexta.PushCampaigns.Firebase.Tests.csproj" />
+  </Folder>
+  <Folder Name="/samples/">
+    <Project Path="samples/Hexta.PushCampaigns.Sample.MinimalApi/Hexta.PushCampaigns.Sample.MinimalApi.csproj" />
+  </Folder>
+  <Folder Name="/Solution Items/">
+    <File Path=".editorconfig" />
+    <File Path="Directory.Build.props" />
+    <File Path="Directory.Packages.props" />
+    <File Path="global.json" />
+    <File Path="README.md" />
+  </Folder>
+</Solution>
