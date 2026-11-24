@@ -1,6 +1,6 @@
 # Public API design
 
-Status: **implemented in phase 2 (core), 24 Nov 2026; the Firebase package (end of section 6) comes in phase 3.** This is the
+Status: **implemented: core in phase 2, Firebase package (end of section 6) in phase 3, 24 Nov 2026.** This is the
 complete public surface for v1. Nothing outside this document is public. Signatures match the code; XML documentation
 is summarised in comments. Differences from the phase 1 proposal are listed in section 9.
 

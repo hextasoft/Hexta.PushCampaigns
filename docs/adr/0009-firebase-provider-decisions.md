@@ -27,8 +27,9 @@ before phase 3. Facts that shaped the answers (checked in the FirebaseAdmin 3.7.
    methods (single send and multicast send) that returns library-level outcomes. The real implementation turns each
    `FirebaseMessagingException` into a neutral failure record (messaging code, platform code, HTTP status,
    Retry-After, transport flag); error mapping, message mapping, chunk handling and lifecycle are unit-tested with
-   fakes. The one conversion from the SDK exception is tested by building exceptions through the SDK's internal
-   constructor with reflection, in tests only. An optional integration test talks to real Firebase only when
+   fakes. The adapter itself is tested against the real SDK with a fake HTTP handler (genuine FCM error responses,
+   parsed offline), and the exception conversion also directly, by building SDK exceptions through their internal
+   constructor with reflection (tests only). An optional integration test talks to real Firebase only when
    environment variables are set, uses validate-only (dry run) sends, and is skipped otherwise (locally and in CI).
 3. **Credentials: exactly one source.** Service-account JSON (plain or base64), a key file path, Application Default
    Credentials, or a `GoogleCredential` / existing `FirebaseApp` given in code. Checked at start-up

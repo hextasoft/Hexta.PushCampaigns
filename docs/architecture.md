@@ -1,7 +1,7 @@
 # Architecture
 
-Status: **phase 1 design, 24 Nov 2026.** Nothing here is implemented yet beyond the empty projects that build. The
-public API is specified in [api-design.md](api-design.md); decisions are recorded in [adr/](adr/).
+Status: **designed in phase 1; core built in phase 2 and the Firebase provider in phase 3 (24 Nov 2026).** Resilience
+review (phase 4) is next. The public API is specified in [api-design.md](api-design.md); decisions are recorded in [adr/](adr/).
 
 ## 1. What the library is
 
@@ -186,6 +186,38 @@ Firebase mapping (verified against the SDK's `MessagingErrorCode` and the FCM er
 | `ThirdPartyAuthError` | 401 | `AuthenticationFailed` | APNs certificate or Web Push key missing/invalid in the Firebase project |
 | No messaging code, HTTP 401/403 | | `AuthenticationFailed` / `AuthorizationFailed` | Service account wrong or lacks permission |
 | Transport failure (`HttpRequestException` inside) | | `NetworkFailure` | SDK already retried → `ProviderRetried = true` |
+| Transport timeout (socket timed out) | | `Timeout` | SDK already retried → `ProviderRetried = true` |
+| No messaging code (other API errors) | 4xx/5xx | by platform code | `InvalidArgument`/`NotFound`/`FailedPrecondition`… → `ProviderRejected`; `Unauthenticated` → `AuthenticationFailed`; `PermissionDenied` → `AuthorizationFailed`; `ResourceExhausted` → `RateLimited` (60 s default wait); `Unavailable` → `ProviderUnavailable` (already retried if HTTP 503); `Internal`/`DataLoss`/`Aborted` → `ProviderUnavailable`; `DeadlineExceeded` → `Timeout`; anything else → `Unknown` |
+
+Inside `SendEachForMulticastAsync` the SDK turns **every** exception, including cancellation, into a per-token failure
+with code `Unknown`. The provider therefore checks the cancellation token after each multicast call and throws
+`OperationCanceledException`, so a cancelled or timed-out attempt is reported as such (ADR 0009).
+
+### How a notification maps to an FCM message (phase 3)
+
+| `PushNotification` | FCM v1 message |
+|---|---|
+| `DeviceTarget` / `TopicTarget` / `ConditionTarget` | `message.token` / `topic` / `condition` (one `SendAsync`) |
+| `DeviceListTarget` (≤ 500 tokens) | `MulticastMessage.tokens` (one `SendEachForMulticastAsync`) |
+| `Title`, `Body`, `ImageUrl` | `notification.title/body/image`; no `notification` block for data-only messages |
+| `Data` | `data`; plus `data["link"]` = `Link` when set |
+| `Link` | also `webpush.fcm_options.link`, **only if https** (Firebase accepts only https there; app links reach apps through `data["link"]`) |
+| `Priority` | `android.priority`, `apns-priority` (10 high / 5 normal), Web Push `Urgency` |
+| `TimeToLive` | `android.ttl`, `apns-expiration` (now + TTL, Unix seconds), Web Push `TTL` |
+| `CollapseKey` | `android.collapse_key`, `apns-collapse-id`, Web Push `Topic` (only if 1–32 URL-safe characters, the Web Push rule) |
+| `Sound` | `android.notification.sound`, `aps.sound` (not for data-only) |
+| `AndroidPushOptions` | `android.notification.channel_id/tag/color/icon/click_action` |
+| `ApplePushOptions` | `aps.badge/category/thread-id/content-available/mutable-content`; `mutable-content` is set automatically when there is an image |
+| Data-only + `ContentAvailable` | Apple background push: `apns-priority` 5 and `apns-push-type: background`, as Apple requires |
+| `WebPushOptions` | `webpush.notification.icon/badge/requireInteraction` |
+| `FirebasePushOptions.DryRun` | `validate_only: true` (Firebase checks, nobody receives) |
+
+FCM limits checked before sending (`FirebaseLimitsValidator`): topic name characters (`[a-zA-Z0-9-_.~%]`, optional
+`/topics/` prefix), reserved data keys (`from`, `message_type`, `google.*`, `gcm.*`), time to live at most 4 weeks,
+collapse key at most 64 bytes (APNs), and an estimate of the payload (UTF-8 bytes of title, body, image URL, data and
+link) of at most 4,096 bytes, or 2,048 for topic and condition sends. Firebase stays the final judge: anything it
+still refuses comes back as `ProviderRejected`.
+
 
 Error messages in results are fixed, safe strings chosen by the library (for example "The device token is no longer
 registered."). They never contain tokens, credentials, payload content or raw exception text. The provider's own
@@ -277,14 +309,17 @@ dependency to every consumer.
 
 ## 12. Testing approach (phases 2–5)
 
-- Core: unit tests against a fake `IPushNotificationProvider` (NSubstitute, or a small hand-written fake where
-  ordering and concurrency must be observed). `TimeProvider` is replaced with a fake clock so retry tests don't wait.
+- Core: unit tests against a small hand-written fake provider that records calls and the highest number running at
+  once. Retry tests use millisecond delays and a real clock (no fake clock was needed).
 - Firebase: the provider talks to the SDK through one internal seam (`IFirebaseMessagingClient`, two methods
-  mirroring `SendAsync` and `SendEachForMulticastAsync`) so mapping and error handling are tested without Firebase.
-  `FirebaseMessagingException` has no public constructor; tests build them through the SDK's public error path where
-  possible, or the seam returns library-level outcomes. This is settled in phase 3.
-- Integration tests with a real Firebase project are off by default, enabled only by environment variables, and use
-  `DryRun = true` (FCM validates but delivers nothing) unless a dedicated test token is supplied.
+  mirroring `SendAsync` and `SendEachForMulticastAsync`) that returns library-level outcomes, so mapping, error
+  handling and chunk results are tested with a fake. The seam's real implementation is tested against the real
+  Firebase Admin SDK with a fake HTTP handler (`AppOptions.HttpClientFactory`), so genuine FCM error responses and
+  SDK exceptions are parsed offline. Firebase app lifecycle is tested with real `FirebaseApp` instances and an
+  offline access-token credential.
+- Integration tests with a real Firebase project are off by default, enabled only by the environment variables
+  `HEXTA_PUSH_FIREBASE_CREDENTIAL_FILE` (and optionally `HEXTA_PUSH_FIREBASE_TEST_TOKEN`), and always use
+  `DryRun = true` (FCM validates but delivers nothing). Without the variables they are reported as skipped.
 
 ## 13. Decisions taken after phase 1 (24 Nov 2026)
 
