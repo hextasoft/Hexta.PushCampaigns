@@ -36,7 +36,7 @@ application that already uses Firebase for something else.
   `ExecutionAndPublication` would cache that exception for ever, which is why the holder uses its own lock: a failed
   creation leaves the field empty and a later send tries again. A half-created app is deleted before the exception
   is rethrown.
-- One Firebase project per container in v1. Several projects (named configurations) are an open question; the
+- One Firebase project per container in v1 (decided 24 Nov 2026). Several projects (named configurations) can come later; the
   holder design extends to one holder per name.
 
 ## Consequences

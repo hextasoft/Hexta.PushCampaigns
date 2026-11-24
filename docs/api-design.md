@@ -45,8 +45,8 @@ the chunk planner, validators, `FirebasePushProvider`, the Firebase client holde
 
 Considered and left out:
 
-- **A provider resolver / named providers**: only one provider per container in v1 (architecture.md, open
-  question 3).
+- **A provider resolver / named providers**: only one provider per container in v1 (architecture.md,
+  decision 3).
 - **A `Result<T>` / `OneOf` type**: a specific result class per operation is clearer and needs no library.
 - **`ValueTask`**: no measured benefit; every send does network I/O.
 - **A separate `SendToDevicesAsync`, `SendToTopicAsync`…**: the target is part of the notification, so one
@@ -169,8 +169,8 @@ Notes on the model:
 - **Data-only (silent) messages**: no Title, Body or ImageUrl, at least one data entry. The Firebase provider then sends
   no `notification` block; for Apple it sets `content-available` only if `ApplePushOptions.ContentAvailable` is true
   (Apple throttles background pushes; the caller decides).
-- **Link** (open question 4 in architecture.md): FCM maps it to `webpush.fcm_options.link` and copies it into `Data`
-  under `FirebasePushOptions.LinkDataKey` (default `"link"`) for the mobile app's tap handler.
+- **Link** (decision 4): FCM maps it to `webpush.fcm_options.link` and copies it into the data payload under the
+  key `link` for the mobile app's tap handler. When `Link` is set, `link` is reserved: `Data["link"]` is then rejected.
 - `ToString()` is overridden to print the target kind and recipient count only, never tokens, text or data, so an
   accidental `logger.LogInformation("{Notification}", n)` leaks nothing.
 
@@ -353,7 +353,7 @@ public sealed class PushDelivery
 
     public PushError? Error { get; }
 
-    /// <summary>True when the token is invalid or no longer registered: the caller should delete it.</summary>
+    /// <summary>True only when the token is no longer registered (TokenNotRegistered): the caller should delete it.</summary>
     public bool ShouldRemoveToken { get; }
 
     public override string ToString(); // "Failed: TokenNotRegistered" — never the recipient
@@ -512,8 +512,8 @@ public sealed class PushCampaignsOptions
     /// <summary>Default configuration section name: "PushCampaigns".</summary>
     public const string SectionName = "PushCampaigns";
 
-    /// <summary>Provider calls running at once per SendAsync/SendBatchAsync call. 1–64, default 4.</summary>
-    public int MaxConcurrency { get; set; } = 4;
+    /// <summary>Provider calls running at once per SendAsync/SendBatchAsync call. 1–64, default 2.</summary>
+    public int MaxConcurrency { get; set; } = 2;
 
     /// <summary>Tokens per provider call; capped at the provider's maximum. 1–10,000, default 500.</summary>
     public int ChunkSize { get; set; } = 500;
@@ -585,9 +585,6 @@ public sealed class FirebasePushOptions
 
     /// <summary>Validate messages with FCM without delivering them. For tests and staging.</summary>
     public bool DryRun { get; set; }
-
-    /// <summary>Data key that receives <see cref="PushNotification.Link"/> for mobile apps. Default "link"; null to skip.</summary>
-    public string? LinkDataKey { get; set; } = "link";
 }
 ```
 
@@ -772,7 +769,7 @@ try
     {
         switch (delivery.Error!.Category)
         {
-            case PushErrorCategory.TokenNotRegistered or PushErrorCategory.InvalidToken:
+            case PushErrorCategory.TokenNotRegistered:
                 await deviceStore.DeleteAsync(delivery.Recipient, cancellationToken);
                 break;
 

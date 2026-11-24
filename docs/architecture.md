@@ -114,7 +114,7 @@ Ownership rules:
   one process (integration tests, `WebApplicationFactory`) never collide, and it never touches
   `FirebaseApp.DefaultInstance`.
 - Registrations use `TryAdd*`, so calling `AddPushCampaigns()` twice is harmless. Registering a second provider throws
-  at start-up with a clear message: v1 supports exactly one provider per container (section 11, open question 3).
+  at start-up with a clear message: v1 supports exactly one provider per container (decision 3 in section 13).
 - `IOptions` (not `IOptionsMonitor`): credentials are read once. Rotating a service-account key needs an application
   restart; Application Default Credentials and workload identity rotate on their own.
 
@@ -124,9 +124,9 @@ Ownership rules:
   benefit), no `Task.Run`, no blocking on async code, no fire-and-forget tasks, no timers, no background threads.
 - Shared services are immutable after construction and safe to call from many threads at once.
 - **Bounded concurrency.** One `SemaphoreSlim` per call (not shared, not static) limits how many provider calls run
-  at once (`MaxConcurrency`, default 4). The total number of in-flight HTTP requests to FCM is at most
+  at once (`MaxConcurrency`, default 2). The total number of in-flight HTTP requests to FCM is at most
   `MaxConcurrency × ChunkSize`, because the Firebase SDK starts one request per token inside a multicast call
-  (`Task.WhenAll` over the chunk, verified in the SDK source). With defaults (4 × 500) that is 2,000; applications
+  (`Task.WhenAll` over the chunk, verified in the SDK source). With defaults (2 × 500) that is 1,000; applications
   that need less lower either value. This is documented next to the options.
 - No unbounded collections: the result list is sized to the input; chunks are created lazily as slots free up.
   Inputs are capped (`MaxDevicesPerSend`, `MaxNotificationsPerBatch`) so a single call cannot allocate without limit.
@@ -169,15 +169,16 @@ Error categories (`PushErrorCategory`) and their defaults:
 | `ProviderRejected` | No | No |
 | `Unknown` | No | No |
 
-`PushDelivery.ShouldRemoveToken` is true for `InvalidToken` and `TokenNotRegistered`, so the caller knows which stored
-tokens to delete.
+`PushDelivery.ShouldRemoveToken` is true only for `TokenNotRegistered`, so the caller knows which stored
+tokens to delete. `InvalidToken` (an empty or malformed token, or one from another sender) is reported but not
+flagged for removal: it can come from a bug in the caller rather than a dead device.
 
 Firebase mapping (verified against the SDK's `MessagingErrorCode` and the FCM error-code page):
 
 | FCM | HTTP | Category | Notes |
 |---|---|---|---|
 | `Unregistered` | 404 | `TokenNotRegistered` | App uninstalled or token expired: delete it |
-| `SenderIdMismatch` | 403 | `InvalidToken` | Token belongs to another Firebase project: never deliverable with these credentials |
+| `SenderIdMismatch` | 403 | `InvalidToken` | Token belongs to another Firebase project. Not flagged for removal (decision 5); it can also mean the server uses the wrong project |
 | `InvalidArgument` | 400 | `ProviderRejected` | Could be a bad token or a bad payload; FCM does not say which in a structured way, so tokens are **not** marked for removal (removing on a payload bug would wipe valid tokens) |
 | `QuotaExceeded` | 429 | `RateLimited` | `RetryAfter` = header, or 60 s if absent (FCM asks for at least 1 minute) |
 | `Unavailable` | 503 | `ProviderUnavailable` | SDK already retried up to 4 times → `ProviderRetried = true` |
@@ -234,11 +235,11 @@ dependency to every consumer.
 - Capabilities are declared, not discovered by failure: `PushProviderCapabilities` (flags: `Devices`, `DeviceLists`,
   `Topics`, `Conditions`) and `MaxDevicesPerRequest`. The core returns `NotSupported` for a target the provider can't
   send to; it never silently drops.
-- Provider-wide settings that don't belong in the shared model (credentials, dry run, the data key used for links)
+- Provider-wide settings that don't belong in the shared model (credentials, dry run)
   go in the provider's own options class. A per-notification escape hatch for FCM fields the shared model doesn't
   cover (a callback that edits the built Firebase message) is **not** in v1: the SDK builds a different type for
   multicast sends, so the hook would either be two callbacks or force one-request-per-token building. Added only if
-  a real need appears (open question 7).
+  a real need appears (decision 7).
 
 ## 10. Logging and observability
 
@@ -285,28 +286,22 @@ dependency to every consumer.
 - Integration tests with a real Firebase project are off by default, enabled only by environment variables, and use
   `DryRun = true` (FCM validates but delivers nothing) unless a dedicated test token is supplied.
 
-## 13. Open questions (need a decision before phase 2)
+## 13. Decisions taken after phase 1 (24 Nov 2026)
 
-1. **Drop net8.0 before 1.0.0?** .NET 8 left support on 10 Nov 2026. Recommendation: ship 1.0.0 for net10.0 and
-   net11.0 only (ADR 0001). Kept for now.
-2. **Firebase Installation IDs (FIDs).** FirebaseAdmin 3.6.0 (8 Jul 2026) deprecated `Message.Token` and
-   `MulticastMessage.Tokens` in favour of `Fid`/`Fids`. Registration tokens still work. Proposal: v1 sends to
-   registration tokens (what apps have today; the SDK call is wrapped with a documented `#pragma` for CS0618), and
-   adds an `InstallationTarget` later without breaking anything (the target hierarchy allows new types). Needs a
-   decision on when client apps will move to FIDs.
-3. **Multiple Firebase projects in one application** (named configurations). v1 proposal: one provider, one
-   project per container. A product with several Firebase projects would need named providers (a resolver) — added
-   only when a real need appears.
-4. **Deep links.** FCM has no single cross-platform link field. Proposal: `PushNotification.Link` maps to
-   `webpush.fcm_options.link` and is also copied into the data payload under a configurable key (default `link`),
-   which the app's tap handler reads. Alternative: no `Link` in the core model; apps put it in `Data` themselves.
-5. **`InvalidArgument` handling.** Proposal above treats it as `ProviderRejected` (tokens kept). Some libraries treat
-   it as an invalid token. Confirm.
-6. **Default concurrency.** `MaxConcurrency = 4`, `ChunkSize = 500` gives up to 2,000 in-flight requests to FCM.
-   Lower defaults are safer for small servers; confirm.
-7. **Per-notification Firebase extras** (a callback that edits the built FCM message, for fields the shared model
-   lacks such as Android `visibility` or APNs `interruption-level`). Not in v1 (section 9). Confirm the first
-   consuming application needs nothing beyond the shared model.
+The phase 1 open questions were answered by the maintainer:
+
+| # | Question | Decision |
+|---|---|---|
+| 1 | Drop net8.0? | **Keep net8.0 for all 1.x releases**; drop it only in a future 2.0 ([ADR 0001](adr/0001-target-frameworks.md)) |
+| 2 | Firebase installation IDs (FIDs) | **Registration tokens in v1.** An installation-ID target type comes later in a minor version (the closed target hierarchy allows it); the provider suppresses the SDK's CS0618 deprecation warning with a written reason |
+| 3 | Several Firebase projects in one application | **One Firebase project per container in v1**; no named configurations |
+| 4 | Deep links | **`Link` maps to the Web Push link field and is also copied into the data payload under `link`.** When `Link` is set, `link` is a reserved data key: a notification with both `Link` and `Data["link"]` is rejected |
+| 5 | FCM `InvalidArgument` | **Message rejected; the token is kept.** `ShouldRemoveToken` is true only for not-registered tokens (`TokenNotRegistered`) |
+| 6 | Default concurrency | **`MaxConcurrency = 2`**, `ChunkSize = 500` (at most 1,000 requests in flight to FCM); both configurable |
+| 7 | Per-message raw Firebase hook | **Not in v1** |
+| 8 | Public result factories | **Yes**: `PushSendResult.Create` / `Rejected`, `PushBatchResult.Create`, `PushDelivery.Success` / `Failure`, so consumers can unit-test |
+
+Details in [ADR 0008](adr/0008-phase-1-decisions.md).
 
 ## 14. Sources (checked 24 Nov 2026)
 

@@ -1,6 +1,6 @@
 # ADR 0001: Target frameworks
 
-- Status: Accepted (net8.0 to be reviewed before 1.0.0)
+- Status: Accepted (net8.0 kept through 1.x; amended 24 Nov 2026)
 - Date: 24 Nov 2026
 
 ## Context
@@ -32,10 +32,10 @@ Target **`net8.0;net10.0;net11.0`** for both packages, and run the tests on all 
 - No netstandard2.0 target: the library uses `TimeProvider`, `IMeterFactory`, `required`/`init`, and modern
   async APIs; .NET Framework users are not a target audience.
 
-**Recommendation for 1.0.0: drop net8.0.** .NET 8 is out of support since 10 Nov 2026; by the time 1.0.0 ships, new
-users will be on 10 or 11. Keeping it costs a third build and test run, a third version line of Microsoft.Extensions
-packages, and holding back on APIs newer than .NET 8. It is kept for now; the decision is open question 1 in
-architecture.md. Dropping a target framework later is a breaking change, so decide before 1.0.0, not after.
+**net8.0 stays for all 1.x releases (decided 24 Nov 2026, ADR 0008).** .NET 8 is out of support since 10 Nov 2026,
+and keeping it costs a third build and test run, a third version line of Microsoft.Extensions packages, and holding
+back on APIs newer than .NET 8. But many applications still run on .NET 8, and dropping a target framework is a
+breaking change, so it is removed only in a future 2.0.
 
 ## Consequences
 
