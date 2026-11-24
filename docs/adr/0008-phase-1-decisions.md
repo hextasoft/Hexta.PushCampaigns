@@ -21,9 +21,9 @@ was built. This ADR records the answers that are not already covered by another 
    data key: the core validator rejects a notification that has both `Link` and `Data["link"]`, so the two can never
    disagree. The key is fixed (not an option), which keeps every app on the same convention.
 5. **Token removal.** `PushDelivery.ShouldRemoveToken` is true only for `TokenNotRegistered`. FCM `InvalidArgument`
-   means "message rejected" (`ProviderRejected`) and the token is kept; `InvalidToken` (empty, malformed, or from
-   another sender) is reported but not flagged for removal, because it can come from a caller bug or a
-   misconfigured project rather than a dead device.
+   means "message rejected" (`ProviderRejected`) and the token is kept; `InvalidToken` (empty or malformed) is
+   reported but not flagged for removal, because it can come from a caller bug rather than a dead device. (FCM
+   `SenderIdMismatch` was later classed as not registered: ADR 0009.)
 6. **Concurrency defaults.** `MaxConcurrency = 2` provider calls at once per send or batch, `ChunkSize = 500`
    tokens per call. Both configurable.
 7. **No per-message Firebase hook** (a callback editing the built SDK message) in v1.

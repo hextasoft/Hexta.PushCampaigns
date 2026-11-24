@@ -72,10 +72,10 @@ public enum PushErrorCategory
     /// <summary>The credentials are valid but lack permission.</summary>
     AuthorizationFailed,
 
-    /// <summary>The device token is empty, malformed or belongs to another sender. Not flagged for removal.</summary>
+    /// <summary>The device token is empty or malformed. Not flagged for removal: it may come from a bug in the caller.</summary>
     InvalidToken,
 
-    /// <summary>The device token is no longer registered (the app was uninstalled or the token expired). Delete it.</summary>
+    /// <summary>The device token is no longer registered (app uninstalled, token expired, or issued for another project). Delete it.</summary>
     TokenNotRegistered,
 
     /// <summary>The provider is throttling requests. Retry after <see cref="PushError.RetryAfter"/>.</summary>

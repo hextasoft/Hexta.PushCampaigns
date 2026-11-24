@@ -170,7 +170,7 @@ Error categories (`PushErrorCategory`) and their defaults:
 | `Unknown` | No | No |
 
 `PushDelivery.ShouldRemoveToken` is true only for `TokenNotRegistered`, so the caller knows which stored
-tokens to delete. `InvalidToken` (an empty or malformed token, or one from another sender) is reported but not
+tokens to delete. `InvalidToken` (an empty or malformed token) is reported but not
 flagged for removal: it can come from a bug in the caller rather than a dead device.
 
 Firebase mapping (verified against the SDK's `MessagingErrorCode` and the FCM error-code page):
@@ -178,7 +178,7 @@ Firebase mapping (verified against the SDK's `MessagingErrorCode` and the FCM er
 | FCM | HTTP | Category | Notes |
 |---|---|---|---|
 | `Unregistered` | 404 | `TokenNotRegistered` | App uninstalled or token expired: delete it |
-| `SenderIdMismatch` | 403 | `InvalidToken` | Token belongs to another Firebase project. Not flagged for removal (decision 5); it can also mean the server uses the wrong project |
+| `SenderIdMismatch` | 403 | `TokenNotRegistered` | Token was issued for another Firebase project, so it can never receive this project's messages: delete it ([ADR 0009](adr/0009-firebase-provider-decisions.md)) |
 | `InvalidArgument` | 400 | `ProviderRejected` | Could be a bad token or a bad payload; FCM does not say which in a structured way, so tokens are **not** marked for removal (removing on a payload bug would wipe valid tokens) |
 | `QuotaExceeded` | 429 | `RateLimited` | `RetryAfter` = header, or 60 s if absent (FCM asks for at least 1 minute) |
 | `Unavailable` | 503 | `ProviderUnavailable` | SDK already retried up to 4 times → `ProviderRetried = true` |
@@ -302,6 +302,15 @@ The phase 1 open questions were answered by the maintainer:
 | 8 | Public result factories | **Yes**: `PushSendResult.Create` / `Rejected`, `PushBatchResult.Create`, `PushDelivery.Success` / `Failure`, so consumers can unit-test |
 
 Details in [ADR 0008](adr/0008-phase-1-decisions.md).
+
+Answered before phase 3 ([ADR 0009](adr/0009-firebase-provider-decisions.md)):
+
+| # | Question | Decision |
+|---|---|---|
+| 9 | FCM `SenderIdMismatch` | **Not registered** (`ShouldRemoveToken` = true): the token can never receive this project's messages. Unlike `InvalidArgument`, it can't be caused by a bad payload |
+| 10 | Testing the provider | Thin internal seam around the Firebase calls, unit-tested with fakes; optional real-Firebase integration test only when environment variables are set, dry run only |
+| 11 | Credentials | Exactly one of: service-account JSON (plain or base64), key file, Application Default Credentials, or a `GoogleCredential` / `FirebaseApp` in code. Checked at start-up; never logged |
+| 12 | 429 without Retry-After | Assume 60 s. With the 30 s default cap the delivery returns to the caller as retryable with `RetryAfter` = 60 s; no in-process wait |
 
 ## 14. Sources (checked 24 Nov 2026)
 
