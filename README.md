@@ -33,9 +33,17 @@ var result = await push.SendAsync(
 ```bash
 dotnet build
 dotnet test
+
+# Line coverage of the core (Cobertura report)
+dotnet test --project tests/Hexta.PushCampaigns.Tests -f net10.0 -- --coverage --coverage-output-format cobertura
 ```
 
 The SDK version is pinned in `global.json` (see [ADR 0007](docs/adr/0007-sdk-and-ci-toolchain.md)).
+
+## Support
+
+Questions and bug reports: open an issue on GitHub once the repository is public, or email support@hextasoft.com.
+Please report security problems privately to the same address, not in a public issue.
 
 ## Licence
 

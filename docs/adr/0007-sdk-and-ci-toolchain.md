@@ -16,7 +16,8 @@ refuse the old VSTest mode for MTP-based test projects such as xUnit v3.
 
 - `global.json`: SDK **11.0.100**, `rollForward: latestFeature` (accepts 11.0.1xx–11.0.9xx feature bands and patches,
   never a new major), `allowPrerelease: false`, and `test.runner: Microsoft.Testing.Platform`.
-- Tests: **xUnit v3** (`xunit.v3`) on MTP, plus NSubstitute. No `Microsoft.NET.Test.Sdk` or VSTest adapter needed.
+- Tests: **xUnit v3** (`xunit.v3`) on MTP, plus NSubstitute, and `Microsoft.Testing.Extensions.CodeCoverage` for
+  `dotnet test -- --coverage`. No `Microsoft.NET.Test.Sdk` or VSTest adapter needed.
 - Solution file: `Hexta.PushCampaigns.slnx` (XML solution format).
 - Source Link: built into the .NET SDK (8 and later), so no `Microsoft.SourceLink.GitHub` package. It is enabled
   when `CI=true` (GitHub Actions sets it), together with `ContinuousIntegrationBuild` and warnings as errors. Local

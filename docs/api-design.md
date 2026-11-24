@@ -1,8 +1,8 @@
 # Public API design
 
-Status: **phase 1 proposal, 24 Nov 2026.** This is the complete proposed public surface for v1. Nothing outside this
-document is public. Signatures are final-shape C#; XML documentation is summarised in comments. Implementation starts
-in phase 2.
+Status: **implemented in phase 2 (core), 24 Nov 2026; the Firebase package (end of section 6) comes in phase 3.** This is the
+complete public surface for v1. Nothing outside this document is public. Signatures match the code; XML documentation
+is summarised in comments. Differences from the phase 1 proposal are listed in section 9.
 
 Design rules: every public type earns its place (the reason is given under each), no provider SDK types in the core,
 every I/O method is `async`, returns `Task<T>` and takes a `CancellationToken`, immutable models, no boolean
@@ -101,6 +101,9 @@ namespace Hexta.PushCampaigns;
 /// </summary>
 public sealed record PushNotification
 {
+    /// <summary>The data key that carries Link to mobile apps: "link". Reserved when Link is set.</summary>
+    public const string LinkDataKey = "link";
+
     /// <summary>Creates a notification for the given target.</summary>
     /// <exception cref="ArgumentNullException"><paramref name="target"/> is null.</exception>
     public PushNotification(PushTarget target);
@@ -320,11 +323,16 @@ public sealed class PushSendResult
 /// <summary>Result of <see cref="IPushNotificationService.SendBatchAsync"/>.</summary>
 public sealed class PushBatchResult
 {
+    /// <summary>A batch result built from per-notification results (counts are computed). For tests.</summary>
+    public static PushBatchResult Create(IReadOnlyList<PushSendResult> results);
+
     /// <summary>One result per notification, in input order.</summary>
     public IReadOnlyList<PushSendResult> Results { get; }
 
-    /// <summary>Recipient-level totals across the batch.</summary>
+    /// <summary>Notifications that were sent and succeeded for every recipient.</summary>
     public int SucceededCount { get; }
+
+    /// <summary>Notifications that were rejected or failed for at least one recipient.</summary>
     public int FailedCount { get; }
 
     /// <summary>True when every notification succeeded for every recipient.</summary>
@@ -524,7 +532,7 @@ public sealed class PushCampaignsOptions
     /// <summary>Most notifications in one SendBatchAsync call. 1–100,000, default 1,000.</summary>
     public int MaxNotificationsPerBatch { get; set; } = 1_000;
 
-    /// <summary>Time limit for one provider call. 1 s–10 min, default 60 s.</summary>
+    /// <summary>Time limit for one provider call. 100 ms–10 min, default 60 s.</summary>
     public TimeSpan AttemptTimeout { get; set; } = TimeSpan.FromSeconds(60);
 
     public PushRetryOptions Retry { get; set; } = new();
@@ -805,3 +813,32 @@ push.SendAsync(Arg.Any<PushNotification>(), Arg.Any<CancellationToken>())
 
 `PushSendResult.Create` and `PushSendResult.Rejected` exist for exactly this (and for the library's own tests); they
 compute the counts from the deliveries, so a hand-built result can't be inconsistent.
+
+## 9. Differences from the phase 1 proposal (phase 2, 24 Nov 2026)
+
+All 23 core types shipped as proposed, with these changes:
+
+- **`PushBatchResult` counts notifications, not recipients.** `SucceededCount` / `FailedCount` count notifications
+  that fully succeeded / did not. A rejected notification has no recipients, so recipient totals could show
+  "0 failed" for a failed batch. Per-recipient counts stay on each `PushSendResult`.
+- **`PushBatchResult.Create`** added (decision 8), next to `PushSendResult.Create` / `Rejected` and
+  `PushDelivery.Success` / `Failure`.
+- **`PushNotification.LinkDataKey`** (`"link"`) added as a public constant, because the key is fixed (decision 4)
+  and apps need to read it.
+- **`ToString()` overrides** on targets, notifications, deliveries and results print kinds and counts only, never
+  tokens, topics, conditions or content. `PushError.ToString()` prints category, provider code and message.
+- **`PushError` constructor** rejects an empty or white-space message (`ArgumentException`).
+- **Link rules:** absolute https, or an app scheme such as `myapp://`; `http` only for loopback addresses (local
+  testing); `javascript`, `data`, `file` and `vbscript` are refused.
+- **Token rules:** a token that is empty, longer than 4,096 characters, or contains spaces or control characters
+  fails as `InvalidToken` for that recipient only.
+- **Topic names** with spaces or control characters are rejected by the core; the exact pattern is the provider's
+  rule (FCM's in phase 3).
+- **`AttemptTimeout`** accepts 100 ms to 10 minutes (proposal said 1 s), so short timeouts can be tested.
+- **A provider with only `DeviceLists`** gets a single device as a list of one; a provider with only `Devices` gets
+  a list as one call per device. Both are covered by tests.
+- **Provider count check** is part of the options validator: no provider, or two different providers, fail at
+  start-up (`ValidateOnStart`) and also on first use when there is no host. Registering the same provider twice is
+  harmless.
+- **Metrics** are recorded only when the container has an `IMeterFactory` (for example after `services.AddMetrics()`
+  or in any ASP.NET Core / generic host app); tracing works whenever a listener is attached.
