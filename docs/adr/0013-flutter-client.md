@@ -34,12 +34,14 @@ Firebase itself.
   picture download limits, callbacks (`onToken`, `onOpen`, `onLink`, `onPreferenceChanged`), an optional language
   override (device language otherwise), and an optional `isChannelEnabled` check. Validated when `HextaPush` is built;
   every problem is listed in one exception.
-- The payload contract (data keys, marker `hextaPush=1`) and its parser `HextaPushMessage.fromData`. Only messages
-  with the marker are handled; the app's own pushes are left alone.
+- The payload contract of the HTTP API (docs/http-api.md: `campaignId`, `title`, `body`, `image`, `link`,
+  `channel`, `openToken`) and its parser `HextaPushMessage.fromData`. A message with a `campaignId` is a campaign
+  push; the app's own pushes (without one) are left alone. `link` is passed to the app as sent (a configured link
+  key such as `plan`, or an https address); only dangerous schemes are refused.
 - Android: channels created at start-up; data messages drawn by the package, with `BigPictureStyle` when `image` is
   an https address that downloads within the time and size limits, plain big text otherwise. Foreground, background
   (`HextaPush.handleBackgroundMessage`, called from the app's own top-level background handler) and cold start.
-- Taps: `onOpen(campaignId, link)` for the "opened" report and `onLink(link)` for navigation, de-duplicated so a
+- Taps: `onOpen(campaignId, openToken:, link:)` for the "opened" report (`POST /opened`) and `onLink(link)` for navigation, de-duplicated so a
   cold start reported both by Firebase and by the local notification plugin counts once. Links can be held until
   the app's router is ready (`holdLinksUntilReady` + `ready()`).
 - iOS: foreground presentation options; a Notification Service Extension template in Swift (`ios_extension/`) with

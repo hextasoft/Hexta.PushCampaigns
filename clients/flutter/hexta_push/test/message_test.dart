@@ -4,13 +4,13 @@ import 'package:hexta_push/hexta_push.dart';
 void main() {
   Map<String, dynamic> campaignData([Map<String, dynamic> extra = const {}]) =>
       {
-        'hextaPush': '1',
         'campaignId': 'cmp_42',
         'title': 'Pongal offer',
         'body': 'Gold plan at 20% off till 15 Jan',
         'image': 'https://cdn.example.com/pongal.jpg',
-        'link': '/plan?from=push&offer=pongal',
+        'link': 'plan',
         'channel': 'offers',
+        'openToken': 'v1.cmp_42.abc123',
         ...extra,
       };
 
@@ -25,31 +25,35 @@ void main() {
       expect(message.title, 'Pongal offer');
       expect(message.body, 'Gold plan at 20% off till 15 Jan');
       expect(message.imageUrl, 'https://cdn.example.com/pongal.jpg');
-      expect(message.link, '/plan?from=push&offer=pongal');
+      expect(message.link, 'plan');
       expect(message.channelId, 'offers');
+      expect(message.openToken, 'v1.cmp_42.abc123');
       expect(message.messageId, 'm1');
     });
 
-    test('ignores pushes without the marker (the app keeps them)', () {
-      final data = campaignData()..remove('hextaPush');
-      expect(HextaPushMessage.fromData(data), isNull);
-      expect(HextaPushMessage.fromData(null), isNull);
-    });
-
-    test('ignores a contract version it does not read', () {
+    test('ignores pushes without a campaign id (the app keeps them)', () {
+      final orderPush = {'card': 'new_order', 'orderId': '1008', 'title': 'x'};
+      expect(HextaPushMessage.fromData(orderPush), isNull);
+      expect(HextaPushMessage.isCampaignPush(orderPush), isFalse);
       expect(
-        HextaPushMessage.fromData(campaignData({'hextaPush': '2'})),
+        HextaPushMessage.fromData(campaignData({'campaignId': ' '})),
         isNull,
       );
+      expect(
+        HextaPushMessage.fromData(campaignData({'campaignId': 7})),
+        isNull,
+      );
+      expect(HextaPushMessage.fromData(null), isNull);
+      expect(HextaPushMessage.isCampaignPush(campaignData()), isTrue);
     });
 
     test('needs a title or a body', () {
       expect(
-        HextaPushMessage.fromData({'hextaPush': '1', 'title': '  '}),
+        HextaPushMessage.fromData({'campaignId': 'c1', 'title': '  '}),
         isNull,
       );
       final bodyOnly = HextaPushMessage.fromData({
-        'hextaPush': '1',
+        'campaignId': 'c1',
         'body': 'Fresh stock in',
       })!;
       expect(bodyOnly.title, isNull);
@@ -58,7 +62,7 @@ void main() {
 
     test('takes the alert title and body when the data has none (iPhone)', () {
       final message = HextaPushMessage.fromData(
-        {'hextaPush': '1', 'campaignId': 'c1'},
+        {'campaignId': 'c1'},
         notificationTitle: 'New invoice themes',
         notificationBody: 'Five new looks',
       )!;
@@ -76,10 +80,16 @@ void main() {
 
     test('trims values and treats empty ones as missing', () {
       final message = HextaPushMessage.fromData(
-        campaignData({'campaignId': ' ', 'channel': '', 'title': ' Hi '}),
+        campaignData({
+          'campaignId': ' cmp_42 ',
+          'channel': '',
+          'openToken': ' ',
+          'title': ' Hi ',
+        }),
       )!;
-      expect(message.campaignId, isNull);
+      expect(message.campaignId, 'cmp_42');
       expect(message.channelId, isNull);
+      expect(message.openToken, isNull);
       expect(message.title, 'Hi');
     });
 
@@ -97,11 +107,13 @@ void main() {
       }
     });
 
-    test('keeps safe links and drops unsafe ones', () {
+    test('passes link keys and safe links as they are, drops unsafe ones', () {
       const safe = [
+        'plan',
+        'plan-billing',
         '/plan',
         '/items/42?tab=stock',
-        'https://example.com/offer',
+        'https://example.com/offer?a=1&b=2',
         'myapp://orders/1042',
       ];
       const unsafe = [
@@ -112,7 +124,6 @@ void main() {
         'file:///etc/passwd',
         'intent://scan#Intent;end',
         '//evil.example.com',
-        'plan',
         'https:///no-host',
       ];
       for (final link in safe) {
@@ -133,23 +144,24 @@ void main() {
 
     test('skips values that are not strings', () {
       final message = HextaPushMessage.fromData(
-        campaignData({'campaignId': 7}),
+        campaignData({'openToken': 7}),
       )!;
-      expect(message.campaignId, isNull);
-      expect(message.data.containsKey('campaignId'), isFalse);
+      expect(message.openToken, isNull);
+      expect(message.data.containsKey('openToken'), isFalse);
     });
   });
 
   group('payload', () {
     test('round-trips through a local notification payload', () {
       final message = HextaPushMessage.fromData(
-        campaignData(),
+        campaignData({'link': 'https://example.com/a?b=1&c=2'}),
         messageId: 'm9',
       )!;
       final back = HextaPushMessage.fromPayload(message.toPayload())!;
 
       expect(back.campaignId, 'cmp_42');
-      expect(back.link, '/plan?from=push&offer=pongal');
+      expect(back.link, 'https://example.com/a?b=1&c=2');
+      expect(back.openToken, 'v1.cmp_42.abc123');
       expect(back.messageId, 'm9');
       expect(back.tapKey, message.tapKey);
     });

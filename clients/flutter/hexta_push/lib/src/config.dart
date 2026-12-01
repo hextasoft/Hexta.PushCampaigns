@@ -19,13 +19,13 @@ enum HextaPushImportance {
 }
 
 /// The device platform reported with a token. [wireName] matches the device
-/// names the server's configuration uses (`Android`, `Ios`).
+/// names the server uses (`PUT /devices` platform: `android`, `ios`).
 enum HextaPushPlatform {
   /// An Android phone or tablet.
-  android('Android'),
+  android('android'),
 
   /// An iPhone or iPad.
-  ios('Ios');
+  ios('ios');
 
   const HextaPushPlatform(this.wireName);
 
@@ -70,14 +70,19 @@ typedef HextaPushTokenCallback =
     );
 
 /// Called when the person taps a campaign notification: the app reports
-/// "opened" for [campaignId] to its server. [link] is the message's link,
-/// if any.
+/// "opened" to its server (`POST /opened` with [campaignId] and [openToken]).
+/// [link] is the message's link, if any.
 typedef HextaPushOpenCallback =
-    FutureOr<void> Function(String campaignId, String? link);
+    FutureOr<void> Function(
+      String campaignId, {
+      String? openToken,
+      String? link,
+    });
 
 /// Called with a tapped notification's link: the app navigates to it. A link
-/// is an in-app path (`/plan`), an https address or an app link
-/// (`myapp://orders/1042`).
+/// is passed as the server sent it: a link key configured on the server (such
+/// as `plan`, which the app maps to a screen), an https address, an in-app
+/// path or an app link.
 typedef HextaPushLinkCallback = FutureOr<void> Function(String link);
 
 /// Called when the person turns a channel on or off in the app (for example
@@ -110,8 +115,9 @@ typedef HextaPushChannelEnabledCheck =
 ///   defaultChannelId: 'offers',
 ///   androidIcon: '@drawable/ic_stat_notify',
 ///   onToken: (token, platform, language) => api.registerDevice(...),
-///   onOpen: (campaignId, link) => api.reportOpened(campaignId),
-///   onLink: (link) => router.go(link),
+///   onOpen: (campaignId, {openToken, link}) =>
+///       api.reportOpened(campaignId, openToken),
+///   onLink: (link) => router.go(routeForLink(link)),
 /// );
 /// ```
 class HextaPushConfig {

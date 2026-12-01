@@ -1,17 +1,11 @@
 import 'dart:convert';
 
 /// The data keys of a campaign push: the contract between the server and this
-/// package. Every value is a string (Firebase data values always are).
+/// package (docs/http-api.md, "Push payload"). Every value is a string
+/// (Firebase data values always are).
 abstract final class HextaPushKeys {
-  /// Marks a message as a campaign push handled by this package. Value: the
-  /// contract version, [contractVersion]. Messages without it are left to
-  /// the app.
-  static const marker = 'hextaPush';
-
-  /// The contract version this package reads.
-  static const contractVersion = '1';
-
-  /// The campaign's id, reported back with "opened".
+  /// The campaign's id. A message with it is a campaign push; messages without
+  /// it are left to the app.
   static const campaignId = 'campaignId';
 
   /// The title (Android draws it from here; iPhone shows the alert's title).
@@ -20,14 +14,20 @@ abstract final class HextaPushKeys {
   /// The text under the title.
   static const body = 'body';
 
-  /// An https address of the picture.
+  /// An https address of the picture (optional).
   static const image = 'image';
 
-  /// Where a tap takes the person: an in-app path, https address or app link.
+  /// Where a tap takes the person: a link key configured on the server (such
+  /// as `plan`, which the app maps to a screen) or an https address.
   static const link = 'link';
 
-  /// The id of the Android channel to show the message on.
+  /// The id of the Android channel to show the message on (`offers` for
+  /// campaigns).
   static const channel = 'channel';
+
+  /// A signed token the app sends back with "opened" (`POST /opened`), so a
+  /// tap can be reported before sign-in finishes.
+  static const openToken = 'openToken';
 }
 
 /// A campaign push read from a message's data.
@@ -35,18 +35,18 @@ class HextaPushMessage {
   /// A message; normally built by [fromData].
   const HextaPushMessage({
     required this.data,
-    this.campaignId,
+    required this.campaignId,
     this.title,
     this.body,
     this.imageUrl,
     this.link,
     this.channelId,
+    this.openToken,
     this.messageId,
   });
 
-  /// The campaign's id, or null for a campaign push without one (a test
-  /// send, say), which then reports no "opened".
-  final String? campaignId;
+  /// The campaign's id, reported back with "opened".
+  final String campaignId;
 
   /// The title, or null.
   final String? title;
@@ -58,11 +58,14 @@ class HextaPushMessage {
   /// address that isn't https).
   final String? imageUrl;
 
-  /// A safe link (see [isSafeLink]), or null.
+  /// The link as the server sent it (see [isSafeLink]), or null.
   final String? link;
 
   /// The channel id the message names, or null.
   final String? channelId;
+
+  /// The signed token for the "opened" report, or null.
+  final String? openToken;
 
   /// Firebase's id for this delivery, when known. Used to count one tap once.
   final String? messageId;
@@ -71,7 +74,7 @@ class HextaPushMessage {
   final Map<String, String> data;
 
   /// Reads a campaign push from a message's [data]. Null when the data has no
-  /// [HextaPushKeys.marker] (not a campaign push), or has nothing to show.
+  /// [HextaPushKeys.campaignId] (not a campaign push), or nothing to show.
   ///
   /// On iPhone the title and body usually come in the alert rather than the
   /// data; pass them as [notificationTitle] and [notificationBody]. The data's
@@ -82,11 +85,13 @@ class HextaPushMessage {
     String? notificationBody,
     String? messageId,
   }) {
-    if (data == null || !isCampaignPush(data)) return null;
+    if (data == null) return null;
     final strings = <String, String>{
       for (final entry in data.entries)
         if (entry.value is String) entry.key: entry.value as String,
     };
+    final campaignId = _text(strings[HextaPushKeys.campaignId]);
+    if (campaignId == null) return null;
     final title =
         _text(strings[HextaPushKeys.title]) ?? _text(notificationTitle);
     final body = _text(strings[HextaPushKeys.body]) ?? _text(notificationBody);
@@ -95,20 +100,22 @@ class HextaPushMessage {
     final link = _text(strings[HextaPushKeys.link]);
     return HextaPushMessage(
       data: strings,
-      campaignId: _text(strings[HextaPushKeys.campaignId]),
+      campaignId: campaignId,
       title: title,
       body: body,
       imageUrl: image != null && isHttpsUrl(image) ? image : null,
       link: link != null && isSafeLink(link) ? link : null,
       channelId: _text(strings[HextaPushKeys.channel]),
+      openToken: _text(strings[HextaPushKeys.openToken]),
       messageId: _text(messageId),
     );
   }
 
-  /// Whether [data] carries the campaign marker of a version this package
-  /// reads.
-  static bool isCampaignPush(Map<String, dynamic> data) =>
-      data[HextaPushKeys.marker] == HextaPushKeys.contractVersion;
+  /// Whether [data] is a campaign push (it has a campaign id).
+  static bool isCampaignPush(Map<String, dynamic> data) {
+    final campaignId = data[HextaPushKeys.campaignId];
+    return campaignId is String && campaignId.trim().isNotEmpty;
+  }
 
   /// The data as a local notification's payload: JSON, so links with `?` and
   /// `&` come back intact on a tap.
@@ -139,9 +146,8 @@ class HextaPushMessage {
   /// notification instead of showing twice. FNV-1a, because String.hashCode
   /// may differ between isolates and runs.
   int get notificationId {
-    final key = campaignId ?? messageId ?? '${title ?? ''}\u0000${body ?? ''}';
     var hash = 0x811c9dc5;
-    for (final unit in key.codeUnits) {
+    for (final unit in campaignId.codeUnits) {
       hash = ((hash ^ unit) * 0x01000193) & 0x7fffffff;
     }
     return hash;
@@ -149,7 +155,7 @@ class HextaPushMessage {
 
   /// What identifies one tap of this message, so one tap reported through two
   /// routes (Firebase and the local plugin) counts once.
-  String get tapKey => messageId ?? 'n$notificationId';
+  String get tapKey => messageId ?? 'c$campaignId';
 
   static const _messageIdPayloadKey = '_hextaPushMessageId';
 
@@ -165,16 +171,16 @@ bool isHttpsUrl(String url) {
   return uri != null && uri.scheme == 'https' && uri.host.isNotEmpty;
 }
 
-/// Whether [link] may be handed to the app: an in-app path (`/plan`), an
-/// https address, or an app link (`myapp://orders/1042`). Plain http, script,
-/// data, file and Android intent links are refused, as are protocol-relative
-/// addresses (`//host`).
+/// Whether [link] may be handed to the app as it is. Accepted: a link key
+/// (`plan`), an in-app path (`/plan`), an https address, or an app link
+/// (`myapp://orders/1042`). Refused, as a safety net: plain http, script,
+/// data, file and Android intent links, and protocol-relative addresses
+/// (`//host`).
 bool isSafeLink(String link) {
-  if (link.startsWith('/')) {
-    return !link.startsWith('//') && Uri.tryParse(link) != null;
-  }
+  if (link.startsWith('//')) return false;
   final uri = Uri.tryParse(link);
-  if (uri == null || !uri.hasScheme) return false;
+  if (uri == null) return false;
+  if (!uri.hasScheme) return true;
   const refused = {'http', 'javascript', 'data', 'file', 'vbscript', 'intent'};
   if (refused.contains(uri.scheme)) return false;
   if (uri.scheme == 'https') return uri.host.isNotEmpty;

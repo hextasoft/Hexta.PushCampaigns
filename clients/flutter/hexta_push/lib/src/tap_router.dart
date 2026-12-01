@@ -5,7 +5,7 @@ import 'package:hexta_push/src/config.dart';
 import 'package:hexta_push/src/message.dart';
 
 /// Turns a tapped campaign notification into the app's callbacks: "opened"
-/// (when the message has a campaign id) and the link (when it has one).
+/// (always) and the link (when the message has one).
 ///
 /// A tap that reaches the app twice — a cold start reported both by Firebase
 /// and by the local notifications plugin — is handled once. Links can be held
@@ -36,10 +36,14 @@ class HextaPushTapRouter {
   /// handled.
   bool route(HextaPushMessage message) {
     if (!_handledTaps.add(message.tapKey)) return false;
-    final campaignId = message.campaignId;
-    if (campaignId != null) {
-      _call(() => onOpen?.call(campaignId, message.link), 'onOpen');
-    }
+    _call(
+      () => onOpen?.call(
+        message.campaignId,
+        openToken: message.openToken,
+        link: message.link,
+      ),
+      'onOpen',
+    );
     final link = message.link;
     if (link != null) {
       if (_isReady) {

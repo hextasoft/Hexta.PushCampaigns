@@ -12,39 +12,36 @@ void main() {
     links = [];
   });
 
+  void recordOpen(String campaignId, {String? openToken, String? link}) =>
+      opened.add('$campaignId $openToken $link');
+
   HextaPushMessage message({
-    String? campaignId = 'cmp_1',
-    String? link = '/plan',
+    String? link = 'plan',
+    String? openToken = 'tok',
     String? messageId = 'm1',
   }) => HextaPushMessage.fromData({
-    'hextaPush': '1',
+    'campaignId': 'cmp_1',
     'title': 'Pongal offer',
-    'campaignId': ?campaignId,
     'link': ?link,
+    'openToken': ?openToken,
   }, messageId: messageId)!;
 
   HextaPushTapRouter router({bool holdLinks = false}) => HextaPushTapRouter(
-    onOpen: (campaignId, link) => opened.add('$campaignId $link'),
+    onOpen: recordOpen,
     onLink: links.add,
     holdLinks: holdLinks,
   );
 
   group('HextaPushTapRouter', () {
-    test('reports opened and passes the link', () {
+    test('reports opened with the open token and passes the link', () {
       expect(router().route(message()), isTrue);
-      expect(opened, ['cmp_1 /plan']);
-      expect(links, ['/plan']);
-    });
-
-    test('a push without a campaign id only navigates', () {
-      router().route(message(campaignId: null));
-      expect(opened, isEmpty);
-      expect(links, ['/plan']);
+      expect(opened, ['cmp_1 tok plan']);
+      expect(links, ['plan']);
     });
 
     test('a push without a link only reports opened', () {
-      router().route(message(link: null));
-      expect(opened, ['cmp_1 null']);
+      router().route(message(link: null, openToken: null));
+      expect(opened, ['cmp_1 null null']);
       expect(links, isEmpty);
     });
 
@@ -56,6 +53,12 @@ void main() {
       expect(links, hasLength(1));
     });
 
+    test('without a message id, the same campaign counts once', () {
+      final tapRouter = router();
+      expect(tapRouter.route(message(messageId: null)), isTrue);
+      expect(tapRouter.route(message(messageId: null)), isFalse);
+    });
+
     test('two deliveries of a campaign are two taps', () {
       router()
         ..route(message())
@@ -65,33 +68,33 @@ void main() {
 
     test('holds the link until ready, but reports opened at once', () {
       final tapRouter = router(holdLinks: true)..route(message());
-      expect(opened, ['cmp_1 /plan']);
+      expect(opened, ['cmp_1 tok plan']);
       expect(links, isEmpty);
-      expect(tapRouter.heldLink, '/plan');
+      expect(tapRouter.heldLink, 'plan');
 
       tapRouter.ready();
-      expect(links, ['/plan']);
+      expect(links, ['plan']);
       expect(tapRouter.heldLink, isNull);
 
       tapRouter.route(message(messageId: 'm2', link: '/items'));
-      expect(links, ['/plan', '/items']);
+      expect(links, ['plan', '/items']);
     });
 
     test("a failing app callback doesn't stop the link", () {
       HextaPushTapRouter(
-        onOpen: (_, _) => throw StateError('offline'),
+        onOpen: (_, {openToken, link}) => throw StateError('offline'),
         onLink: links.add,
       ).route(message());
-      expect(links, ['/plan']);
+      expect(links, ['plan']);
     });
 
     test('an asynchronous failure is swallowed too', () async {
       HextaPushTapRouter(
-        onOpen: (_, _) async => throw StateError('offline'),
+        onOpen: (_, {openToken, link}) async => throw StateError('offline'),
         onLink: links.add,
       ).route(message());
       await Future<void>.delayed(Duration.zero);
-      expect(links, ['/plan']);
+      expect(links, ['plan']);
     });
   });
 
@@ -103,23 +106,23 @@ void main() {
         HextaPushConfig(
           channels: const [HextaPushChannel(id: 'offers', name: 'Offers')],
           defaultChannelId: 'offers',
-          onOpen: (campaignId, link) => opened.add('$campaignId $link'),
+          onOpen: recordOpen,
           onLink: links.add,
         ),
       );
     });
 
-    test('routes a tap on a notification the system drew', () {
+    test('routes a tap on a notification the system drew (iPhone)', () {
       final handled = push.handleOpenedMessage(
         const RemoteMessage(
           messageId: 'fcm-1',
-          data: {'hextaPush': '1', 'campaignId': 'cmp_7', 'link': '/plan'},
+          data: {'campaignId': 'cmp_7', 'link': 'plan', 'openToken': 't7'},
           notification: RemoteNotification(title: 'Pongal offer'),
         ),
       );
       expect(handled, isTrue);
-      expect(opened, ['cmp_7 /plan']);
-      expect(links, ['/plan']);
+      expect(opened, ['cmp_7 t7 plan']);
+      expect(links, ['plan']);
     });
 
     test("leaves the app's own pushes alone", () {
@@ -134,13 +137,13 @@ void main() {
       expect(links, isEmpty);
     });
 
-    test('routes a tap on a notification this package drew', () {
+    test('routes a tap on a notification this package drew (Android)', () {
       final drawn = HextaPushMessage.fromData(
         {
-          'hextaPush': '1',
           'campaignId': 'cmp_8',
           'title': 'Fresh stock',
           'link': 'https://example.com/a?b=1&c=2',
+          'openToken': 't8',
         },
         messageId: 'fcm-2',
       )!;
@@ -152,14 +155,14 @@ void main() {
         ),
       );
       expect(handled, isTrue);
-      expect(opened, ['cmp_8 https://example.com/a?b=1&c=2']);
+      expect(opened, ['cmp_8 t8 https://example.com/a?b=1&c=2']);
       expect(links, ['https://example.com/a?b=1&c=2']);
     });
 
     test('a cold start seen by both routes counts once', () {
       const remote = RemoteMessage(
         messageId: 'fcm-3',
-        data: {'hextaPush': '1', 'campaignId': 'cmp_9', 'title': 'Hi'},
+        data: {'campaignId': 'cmp_9', 'title': 'Hi'},
       );
       final payload = HextaPushMessage.fromData(
         remote.data,

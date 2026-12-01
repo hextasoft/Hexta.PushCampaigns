@@ -28,7 +28,6 @@ void main() {
 
   HextaPushMessage message([Map<String, String> extra = const {}]) =>
       HextaPushMessage.fromData({
-        'hextaPush': '1',
         'campaignId': 'cmp_1',
         'title': 'Pongal offer',
         'body': 'Gold plan at 20% off',

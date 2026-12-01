@@ -91,7 +91,7 @@ void main() {
   });
 
   test('platform names match the server configuration', () {
-    expect(HextaPushPlatform.android.wireName, 'Android');
-    expect(HextaPushPlatform.ios.wireName, 'Ios');
+    expect(HextaPushPlatform.android.wireName, 'android');
+    expect(HextaPushPlatform.ios.wireName, 'ios');
   });
 }
