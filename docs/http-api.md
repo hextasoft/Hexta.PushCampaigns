@@ -1,7 +1,8 @@
 # HTTP API (Hexta.PushCampaigns.AspNetCore)
 
 Status: **built in phase 7, 1 Dec 2026** ([ADR 0014](adr/0014-phase-7-storage-endpoints-and-campaign-rules.md)). The
-Angular pages (`@hexta/push-campaigns`) and the Flutter package (`hexta_push`) use it. Engine types are in
+Angular pages (`@hexta/push-campaigns`), the React pages (`@hexta/push-campaigns-react`), both through
+`@hexta/push-campaigns-core`, and the Flutter package (`hexta_push`) use it. Engine types are in
 [api-design.md](api-design.md); behaviour in [campaigns-design.md](campaigns-design.md).
 
 ## Mounting

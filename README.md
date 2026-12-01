@@ -15,6 +15,9 @@ without Firebase) as providers.
 | `Hexta.PushCampaigns.Images.SkiaSharp` | Optional: resizes uploaded campaign pictures to 1024 × 512 JPEG |
 | `Hexta.PushCampaigns.WebPush` | The Web Push provider for browsers (VAPID, RFC 8030/8291/8292), built on the .NET base class library with no third-party dependency |
 | `hexta_push` (Flutter, git) | The phone side: channels, light and dark big pictures, tap to link, "delivered" and "opened" reports, registration ([clients/flutter/hexta_push](clients/flutter/hexta_push/README.md)) |
+| `@hexta/push-campaigns-core` (npm) | Framework-free TypeScript for web clients: the HTTP shapes, a fetch client, the editor and report rules, picture planning and cropping, labels, and a browser Web Push subscribe helper ([clients/core](clients/core/README.md)) |
+| `@hexta/push-campaigns` (npm, Angular) | The campaign pages for Angular: list, editor, delivery report ([clients/angular](clients/angular/projects/push-campaigns/README.md)) |
+| `@hexta/push-campaigns-react` (npm, React) | The same pages for React 18 and 19, router-agnostic, with hooks ([clients/react](clients/react/README.md)) |
 
 Target frameworks: .NET 8, .NET 10 and .NET 11.
 
@@ -80,7 +83,7 @@ app.MapPushCampaigns("/api/push");
 ```
 
 `samples/Hexta.PushCampaigns.Sample.Campaigns` runs all of it on SQLite with seeded people and a provider that only
-logs, so the Angular pages and the apps can be tried without keys: `cd samples/Hexta.PushCampaigns.Sample.Campaigns`,
+logs, so the Angular or React pages and the apps can be tried without keys: `cd samples/Hexta.PushCampaigns.Sample.Campaigns`,
 `dotnet run`, then http://localhost:5180. See its README.
 
 ### Pictures on Linux

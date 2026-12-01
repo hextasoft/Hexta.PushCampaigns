@@ -8,7 +8,8 @@ phase 4 (24 Nov 2026, [ADR 0010](adr/0010-resilience-review.md)); the campaigns 
 provider (1 Dec 2026, [ADR 0015](adr/0015-several-providers-and-routing.md), section 3a); the Entity Framework Core
 store, the endpoints, the SkiaSharp picture processor and the campaigns sample host in phase 7 (1 Dec 2026,
 [ADR 0014](adr/0014-phase-7-storage-endpoints-and-campaign-rules.md), [http-api.md](http-api.md)); the Angular pages
-and the Flutter package in phase 8 (1 Dec 2026, [ADR 0013](adr/0013-flutter-client.md)).** Next: the HextaBook adapter
+and the Flutter package in phase 8 (1 Dec 2026, [ADR 0013](adr/0013-flutter-client.md)); the React pages on a shared
+framework-free client core (1 Dec 2026, [ADR 0016](adr/0016-react-client-and-shared-core.md), section 2a).** Next: the HextaBook adapter
 (phase 9). The public API is specified in [api-design.md](api-design.md); decisions are recorded in [adr/](adr/).
 
 ## 1. What the library is
@@ -39,6 +40,17 @@ No `Hexta.PushCampaigns.Abstractions` package in v1 ([ADR 0002](adr/0002-package
 author needs (`IPushNotificationProvider`, the model, `PushError`) live in the core package, which is small and
 pulls in only the Microsoft.Extensions abstractions every provider needs anyway. If a split is needed later, the
 types move with their namespaces unchanged and the core type-forwards them, so no consumer breaks.
+
+### 2a. Web clients (npm)
+
+| Package | Contains | Depends on |
+|---|---|---|
+| `@hexta/push-campaigns-core` (`clients/core`) | HTTP shapes, `PushCampaignsClient` over `fetch`, settings and labels, the editor, audience, festival, time-zone, text and report rules, picture planning and canvas cropping, the Web Push subscribe helper | nothing |
+| `@hexta/push-campaigns` (`clients/angular`) | The Angular pages; `HttpClient` with the core's routes | the core; Angular 22, `ngx-image-cropper` (peers) |
+| `@hexta/push-campaigns-react` (`clients/react`) | The React pages, components, hooks and provider; built-in cropper; no router | the core; React 18.2+ or 19 (peers) |
+
+Both UI libraries follow the HTTP contract through the core, so a rule changes in one place. `core` and `react` share
+an npm workspace (`clients/package.json`); the Angular workspace links the core with `file:../core`.
 
 ### Dependency map
 

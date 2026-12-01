@@ -3,7 +3,11 @@
     "target": "ES2022",
     "module": "ESNext",
     "moduleResolution": "bundler",
-    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "lib": [
+      "ES2022",
+      "DOM",
+      "DOM.Iterable"
+    ],
     "jsx": "react-jsx",
     "strict": true,
     "noImplicitOverride": true,
@@ -12,7 +16,17 @@
     "isolatedModules": true,
     "skipLibCheck": true,
     "declaration": true,
-    "types": ["vitest/globals"]
+    "types": [
+      "vitest/globals"
+    ],
+    "paths": {
+      "@hexta/push-campaigns-react": [
+        "./src/index.ts"
+      ]
+    }
   },
-  "include": ["src", "demo/src"]
+  "include": [
+    "src",
+    "demo/src"
+  ]
 }

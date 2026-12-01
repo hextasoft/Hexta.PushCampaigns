@@ -10,7 +10,8 @@ A runnable host for the campaign packages, for trying the Angular pages and the 
   by the SkiaSharp processor;
 - 21 seeded people: the platform's users `admin` and `p01`–`p14` (English, Tamil, Hindi, Arabic; India, Dubai,
   Riyadh, Singapore, London and New York time zones) and shop-1's customers `c01`–`c06`, with fake devices;
-- a background dispatcher every 10 seconds, and CORS for `http://localhost:4200`.
+- a background dispatcher every 10 seconds, and CORS for `http://localhost:4200` (the Angular demo) and
+  `http://localhost:4300` (the React demo).
 
 ## Run
 
@@ -20,7 +21,7 @@ cd samples/Hexta.PushCampaigns.Sample.Campaigns
 dotnet run
 ```
 
-The API listens on **http://localhost:5180** (and https://localhost:7180). Point the Angular demo at
+The API listens on **http://localhost:5180** (and https://localhost:7180). Point the Angular or React demo at
 `http://localhost:5180/api/push` (platform) or `http://localhost:5180/api/shop/push` (shop). Delete `sample.db` to
 start again.
 

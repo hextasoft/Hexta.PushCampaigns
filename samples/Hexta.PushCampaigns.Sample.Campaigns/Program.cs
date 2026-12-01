@@ -31,7 +31,7 @@ builder.Services.AddAuthorization(x =>
     x.AddPolicy("TenantAdmin", p => p.RequireRole("owner"));
 });
 builder.Services.AddCors(x => x.AddDefaultPolicy(p => p
-    .WithOrigins("http://localhost:4200")
+    .WithOrigins("http://localhost:4200", "http://localhost:4300") // the Angular and React demos
     .AllowAnyHeader()
     .AllowAnyMethod()
     .WithExposedHeaders("Content-Disposition")));
