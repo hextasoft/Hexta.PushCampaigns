@@ -86,12 +86,13 @@ preferences (offers on/off, language) are stored by the package itself, register
       { "Key": "device",   "Label": "Device",        "Type": "Device" }
     ],
     "Links": [ { "Key": "plan", "Label": "Plan & billing", "Path": "/business/plan" } ],   // picker in the editor; any https address also allowed
+    "LinkBaseUrl": "https://app.example.com",                // browsers get data.url = this + the link's path (optional)
     "FestivalCalendar": { "Enabled": true, "Source": "BuiltInIndia" },
     "Retention": { "ResultsDays": 90 },                     // per-person rows; totals are kept for ever
     "Storage": { "Schema": "push", "TablePrefix": "Push" },
     "Personalisation": [ { "Token": "FirstName", "Fact": "firstName", "Fallback": "there", "Fallbacks": { "ta": "நண்பரே" } } ],
     "ConfirmAudienceAbove": 1000,                            // larger audiences need an explicit confirmation
-    "Endpoints": { "OpenTokenKey": "<secret, 32+ characters>", "OpenTokenDays": 30, "DevicePolicy": null, "ReceiptsPerMinute": 300 },
+    "Endpoints": { "OpenTokenKey": "<secret, 32+ characters>", "OpenTokenDays": 30, "DevicePolicy": null, "ReceiptsPerMinute": 300 },   // key required except in Development (temporary key, warning)
     "Dispatcher": { "IntervalSeconds": 60, "LeaseSeconds": 600 },
     "Providers": { "Browser": "WebPush" }                   // provider per device kind (ADR 0015); others: the default
   }

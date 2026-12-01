@@ -31,6 +31,13 @@ public sealed class ConfigurationTests
         Assert.Empty(Problems(_ => { }));
     }
 
+    [Theory]
+    [InlineData("http://app.example.com")]
+    [InlineData("/business")]
+    [InlineData("https://app.example.com/?x=1")]
+    public void Link_base_url_must_be_an_https_address(string value) =>
+        AssertProblem("LinkBaseUrl", x => x.LinkBaseUrl = value);
+
     [Fact]
     public void Open_token_key_is_never_in_a_message()
     {

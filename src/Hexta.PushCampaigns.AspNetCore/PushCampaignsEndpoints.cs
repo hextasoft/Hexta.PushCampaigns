@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using Hexta.PushCampaigns;
+using System.Text.Json;
 using Hexta.PushCampaigns.AspNetCore;
 using Hexta.PushCampaigns.AspNetCore.Internal;
 using Hexta.PushCampaigns.Campaigns;
@@ -663,13 +664,23 @@ public static class PushCampaignsEndpoints
             return denied;
         }
 
-        var (body, problem) = await PushHttp.ReadAsync<DeviceDto>(context).ConfigureAwait(false);
+        var (fields, problem) = await PushHttp.ReadAsync<System.Text.Json.Nodes.JsonObject>(context).ConfigureAwait(false);
         if (problem is not null)
         {
             return problem;
         }
 
-        if (!Mapping.TryParseDevice(body!.Platform, out var kind))
+        DeviceDto? body;
+        try
+        {
+            body = fields.Deserialize<DeviceDto>(PushJson.Options);
+        }
+        catch (JsonException)
+        {
+            return PushHttp.Invalid("The body is not valid JSON for this route.");
+        }
+
+        if (body is null || !Mapping.TryParseDevice(body.Platform, out var kind))
         {
             return PushHttp.Invalid("The platform must be android, ios or browser.");
         }
@@ -680,11 +691,18 @@ public static class PushCampaignsEndpoints
             return invalid;
         }
 
+        // A field left out keeps what is stored (an older app, or a registration that doesn't know it); a field sent as
+        // null or "" clears it.
+        var language = Sent(fields!, "language") ? body.Language ?? string.Empty : null;
+        var timeZone = Sent(fields!, "timeZone") ? body.TimeZone ?? string.Empty : null;
         await Service<IPushAudienceRegistry>(context)
-            .RegisterDeviceAsync(member!.Scope, member.RecipientId, token!, kind, body.Language, body.TimeZone, context.RequestAborted)
+            .RegisterDeviceAsync(member!.Scope, member.RecipientId, token!, kind, language, timeZone, context.RequestAborted)
             .ConfigureAwait(false);
         return Results.NoContent();
     }
+
+    private static bool Sent(System.Text.Json.Nodes.JsonObject fields, string name) =>
+        fields.Any(x => string.Equals(x.Key, name, StringComparison.OrdinalIgnoreCase));
 
     private static async Task<IResult> DeleteDeviceAsync(HttpContext context)
     {
@@ -709,10 +727,19 @@ public static class PushCampaignsEndpoints
         // Only the caller's own device: a token registered to someone else in the scope is left alone.
         var registry = Service<IPushAudienceRegistry>(context);
         var store = Service<IPushCampaignStore>(context);
-        var mine = await store.GetDevicesAsync(member!.Scope, [member.RecipientId], context.RequestAborted).ConfigureAwait(false);
-        if (mine.Any(x => string.Equals(x.Token, token, StringComparison.Ordinal)))
+        // Any spelling of the same browser subscription matches, and so does a device the provider said is gone.
+        var canonical = PushDeviceTokens.Normalize(token!);
+        var known = await store.FindDevicesAsync(member!.Scope, [canonical], context.RequestAborted).ConfigureAwait(false);
+        var active = await store.GetDevicesAsync(member.Scope, [member.RecipientId], context.RequestAborted).ConfigureAwait(false);
+        var mine = known.Concat(active)
+            .Where(x => string.Equals(x.RecipientId, member.RecipientId, StringComparison.Ordinal)
+                && string.Equals(PushDeviceTokens.Normalize(x.Token), canonical, StringComparison.Ordinal))
+            .Select(x => x.Token)
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        foreach (var stored in mine)
         {
-            await registry.RemoveDeviceAsync(member.Scope, token!, context.RequestAborted).ConfigureAwait(false);
+            await registry.RemoveDeviceAsync(member.Scope, stored, context.RequestAborted).ConfigureAwait(false);
         }
 
         return Results.NoContent();
@@ -858,9 +885,8 @@ public static class PushCampaignsEndpoints
                 return (null, PushHttp.Invalid("A browser subscription needs an https endpoint, p256dh and auth."));
             }
 
-            var json = System.Text.Json.JsonSerializer.Serialize(
-                new { endpoint = endpoint.AbsoluteUri, keys = new { p256dh = subscription.P256dh.Trim(), auth = subscription.Auth.Trim() } });
-            return (json, null);
+            // The one canonical form, the same as WebPushSubscription.ToToken() and the registry write.
+            return (PushDeviceTokens.Browser(endpoint, subscription.P256dh, subscription.Auth), null);
         }
 
         if (string.IsNullOrWhiteSpace(token) || token.Length > 4000 || token.Any(char.IsControl))
@@ -868,7 +894,7 @@ public static class PushCampaignsEndpoints
             return (null, PushHttp.Invalid(kind == PushDeviceKind.Browser ? "Send the browser's subscription (or a token)." : "Send the device token."));
         }
 
-        return (token.Trim(), null);
+        return (PushDeviceTokens.Normalize(token), null);
     }
 
     private static async Task<CampaignDto> ToDtoAsync(HttpContext context, PushCampaign campaign)

@@ -356,6 +356,38 @@ public sealed class AppTests
     }
 
     [Fact]
+    public async Task Registering_a_device_again_keeps_fields_left_out_and_clears_fields_sent_as_null()
+    {
+        await using var app = await StartAsync();
+        await app.MemberAsync("u1", HttpMethod.Put, "/devices", new { token = "phone-1", platform = "android", language = "ta-IN", timeZone = "Asia/Kolkata" });
+
+        Assert.Equal(HttpStatusCode.NoContent, (await app.MemberAsync("u1", HttpMethod.Put, "/devices", new { token = "phone-1", platform = "android" })).StatusCode);
+        var kept = Assert.Single(await app.Store.GetDevicesAsync(AudienceScope.Users, ["u1"], Ct));
+        Assert.Equal(("ta-IN", "Asia/Kolkata"), (kept.Language, kept.TimeZone));
+
+        await app.MemberAsync("u1", HttpMethod.Put, "/devices", new { token = "phone-1", platform = "android", language = "hi-IN", timeZone = (string?)null });
+        var changed = Assert.Single(await app.Store.GetDevicesAsync(AudienceScope.Users, ["u1"], Ct));
+        Assert.Equal(("hi-IN", (string?)null), (changed.Language, changed.TimeZone));
+    }
+
+    [Fact]
+    public async Task A_browser_sent_as_a_subscription_or_as_its_own_json_is_one_device()
+    {
+        await using var app = await StartAsync();
+        var subscription = new { endpoint = "https://FCM.googleapis.com:443/fcm/send/abc", p256dh = "key", auth = "secret" };
+        var browserJson = "{\"endpoint\":\"https://fcm.googleapis.com/fcm/send/abc\",\"expirationTime\":null,\"keys\":{\"p256dh\":\"key\",\"auth\":\"secret\"}}";
+
+        await app.MemberAsync("u1", HttpMethod.Put, "/devices", new { platform = "browser", subscription, language = "ta-IN" });
+        await app.MemberAsync("u1", HttpMethod.Put, "/devices", new { platform = "browser", token = browserJson });
+        var browser = Assert.Single(await app.Store.GetDevicesAsync(AudienceScope.Users, ["u1"], Ct));
+        Assert.Equal("{\"endpoint\":\"https://fcm.googleapis.com/fcm/send/abc\",\"keys\":{\"p256dh\":\"key\",\"auth\":\"secret\"}}", browser.Token);
+        Assert.Equal("ta-IN", browser.Language);
+
+        await app.MemberAsync("u1", HttpMethod.Delete, "/devices", new { token = browserJson });
+        Assert.Empty(await app.Store.GetDevicesAsync(AudienceScope.Users, ["u1"], Ct));
+    }
+
+    [Fact]
     public async Task Preferences_change_only_the_fields_sent()
     {
         await using var app = await StartAsync();
@@ -571,5 +603,50 @@ public sealed class SenderSelectionTests
         Assert.Equal(["u1:opened", "u2:delivered"], await People("delivered"));
         Assert.Equal(["u1:opened", "u2:delivered", "u3:sent"], await People("sent"));
         Assert.Equal(HttpStatusCode.BadRequest, (await app.AdminAsync(HttpMethod.Get, $"/campaigns/{id}/results?details=true&status=lost")).StatusCode);
+    }
+}
+
+public sealed class OpenTokenKeyTests
+{
+    [Fact]
+    public void Development_gets_a_temporary_key_and_every_other_environment_must_set_one()
+    {
+        var development = Options("Development");
+        Assert.True(development.Endpoints.OpenTokenKey!.Length >= 32);
+        Assert.Equal(development.Endpoints.OpenTokenKey, Options("Development").Endpoints.OpenTokenKey);
+
+        foreach (var environment in new[] { "Production", "Staging" })
+        {
+            var error = Assert.Throws<Microsoft.Extensions.Options.OptionsValidationException>(() => Options(environment));
+            Assert.Contains("Endpoints.OpenTokenKey", error.Message, StringComparison.Ordinal);
+        }
+
+        // A key that is set is always used as it is.
+        Assert.Equal(new string('s', 40), Options("Development", new string('s', 40)).Endpoints.OpenTokenKey);
+    }
+
+    private static CampaignOptions Options(string environmentName, string? key = null)
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton<Microsoft.Extensions.Hosting.IHostEnvironment>(new Environment(environmentName));
+        services.AddPushCampaigns().AddProvider<NoProvider>()
+            .AddCampaigns(x => x.Endpoints.OpenTokenKey = key)
+            .AddInMemoryCampaignStore()
+            .AddCampaignEndpoints<HeaderCallerResolver>()
+            .AddCampaignDispatcherService();
+        using var provider = services.BuildServiceProvider();
+        return provider.GetRequiredService<Microsoft.Extensions.Options.IOptions<CampaignOptions>>().Value;
+    }
+
+    private sealed class Environment(string name) : Microsoft.Extensions.Hosting.IHostEnvironment
+    {
+        public string EnvironmentName { get; set; } = name;
+
+        public string ApplicationName { get; set; } = "Tests";
+
+        public string ContentRootPath { get; set; } = AppContext.BaseDirectory;
+
+        public Microsoft.Extensions.FileProviders.IFileProvider ContentRootFileProvider { get; set; } = new Microsoft.Extensions.FileProviders.NullFileProvider();
     }
 }

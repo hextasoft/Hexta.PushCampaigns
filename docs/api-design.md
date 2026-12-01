@@ -1304,3 +1304,53 @@ devices: unique token hash per scope). The application adds a migration in its o
 ### `Hexta.PushCampaigns.Images.SkiaSharp`
 
 `builder.AddSkiaSharpImageProcessor()` registers `SkiaSharpPushImageProcessor`.
+
+## 12. Fixes from the first product integration (1 Dec 2026)
+
+Found while wiring the packages into the first product. Each closes a gap the product had to work around.
+
+### Devices keep what a registration doesn't say
+
+`IPushCampaignStore.UpsertDeviceAsync` and `IPushAudienceRegistry.RegisterDeviceAsync`: a `null` language or time
+zone **keeps** the stored value; an empty string clears it. `PUT /devices` maps a field left out to "keep" and a field
+sent as `null` or `""` to "clear". Before, a second registration without them (an older app, or a product mirroring an
+older registration table) wiped both.
+
+### Registration rules: fresh registration vs import
+
+- `PushDevice.InactiveSince` (and `IsActive`): set by the store when the provider says a token is no longer registered.
+- `IPushCampaignStore.FindDevicesAsync(scope, tokens)`: the devices with those tokens, **active and inactive**,
+  whoever they belong to ("is this token known at all").
+- `IPushCampaignStore.AddDeviceIfNewAsync(device)` → `bool`: adds only an unknown token.
+- `IPushAudienceRegistry.RegisterDeviceAsync`: a fresh registration from the device itself. A known token becomes
+  active again with no failures and moves to the caller.
+- `IPushAudienceRegistry.ImportDeviceAsync(…)` → `bool`: for imports, one-time copies and mirrors of a product's older
+  device table. Adds only unknown tokens; never reactivates a device the provider said is gone, never moves a device to
+  another recipient, never changes a known device's language or time zone. Safe to repeat and to run on several
+  servers.
+
+Both stores (in-memory and Entity Framework Core) pass the same contract tests. A custom `IPushCampaignStore` must add
+the two new members.
+
+### One canonical browser token
+
+`PushDeviceTokens` (core package): `Browser(endpoint, p256dh, auth)`, `TryBrowser(…)`, `TryNormalizeBrowser(token,
+out canonical)` and `Normalize(token)`. The canonical form is compact JSON `{"endpoint","keys":{"p256dh","auth"}}`,
+the endpoint as `Uri.AbsoluteUri`, the keys trimmed, nothing else. `WebPushSubscription.ToToken()`, `PUT /devices`
+(subscription or raw JSON token) and the registry all write it, so one browser is one device. Before,
+`ToToken()` wrote the endpoint's original spelling and the endpoint wrote `AbsoluteUri`. Reading: `GetDevicesAsync`
+returns one device per subscription (`PushDeviceLists.WithoutDuplicates`, the most recently registered row), and a new
+registration removes an older spelling of the same subscription. Removal matches any spelling.
+
+### Open-token key in Development
+
+`Endpoints:OpenTokenKey` is still required in every environment except Development. In Development, the endpoints
+package (`AddCampaignEndpoints` or `AddCampaignDispatcherService`) fills a missing key with a random one for the process
+and logs a warning: opens and deliveries of pushes sent before a restart, or by another server, can't be reported. A
+product no longer needs its own fallback.
+
+### Browsers get the page
+
+`CampaignOptions.LinkBaseUrl` (optional, https) and the data key `CampaignDataKeys.Url` (`url`), on browser pushes
+only: an https link as it is, a link key as `LinkBaseUrl` + its path, or the path alone without a base (a service worker
+resolves it against its own origin). `link` still carries the key, so existing service workers keep working.

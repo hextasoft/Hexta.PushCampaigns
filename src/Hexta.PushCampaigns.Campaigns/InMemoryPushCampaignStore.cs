@@ -13,7 +13,6 @@ public sealed class InMemoryPushCampaignStore : IPushCampaignStore
     private readonly List<CampaignRecipientResult> _results = [];
     private readonly HashSet<(Guid, string)> _resultKeys = [];
     private readonly List<CampaignEvent> _events = [];
-    private readonly HashSet<(AudienceScope, string)> _inactive = [];
 
     /// <inheritdoc />
     public Task SaveCampaignAsync(PushCampaign campaign, CancellationToken cancellationToken)
@@ -165,12 +164,60 @@ public sealed class InMemoryPushCampaignStore : IPushCampaignStore
         ArgumentNullException.ThrowIfNull(device);
         lock (_gate)
         {
-            _devices.RemoveAll(x => x.Scope == device.Scope && x.Token == device.Token);
-            _devices.Add(device with { Failures = 0 });
-            _inactive.Remove((device.Scope, device.Token));
+            var index = _devices.FindIndex(x => x.Scope == device.Scope && x.Token == device.Token);
+            var known = index >= 0 ? _devices[index] : null;
+            var saved = device with
+            {
+                Language = Merge(device.Language, known?.Language),
+                TimeZone = Merge(device.TimeZone, known?.TimeZone),
+                Failures = 0,
+                InactiveSince = null,
+            };
+            if (index >= 0)
+            {
+                _devices[index] = saved;
+            }
+            else
+            {
+                _devices.Add(saved);
+            }
         }
 
         return Task.CompletedTask;
+    }
+
+    /// <inheritdoc />
+    public Task<bool> AddDeviceIfNewAsync(PushDevice device, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(device);
+        lock (_gate)
+        {
+            if (_devices.Exists(x => x.Scope == device.Scope && x.Token == device.Token))
+            {
+                return Task.FromResult(false);
+            }
+
+            _devices.Add(device with
+            {
+                Language = Merge(device.Language, null),
+                TimeZone = Merge(device.TimeZone, null),
+                Failures = 0,
+                InactiveSince = null,
+            });
+            return Task.FromResult(true);
+        }
+    }
+
+    /// <inheritdoc />
+    public Task<IReadOnlyList<PushDevice>> FindDevicesAsync(AudienceScope scope, IReadOnlyCollection<string> tokens, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(tokens);
+        var wanted = tokens.ToHashSet(StringComparer.Ordinal);
+        lock (_gate)
+        {
+            IReadOnlyList<PushDevice> found = [.. _devices.Where(x => x.Scope == scope && wanted.Contains(x.Token))];
+            return Task.FromResult(found);
+        }
     }
 
     /// <inheritdoc />
@@ -191,8 +238,8 @@ public sealed class InMemoryPushCampaignStore : IPushCampaignStore
         var ids = recipientIds.ToHashSet(StringComparer.Ordinal);
         lock (_gate)
         {
-            IReadOnlyList<PushDevice> found = [.. _devices.Where(x => x.Scope == scope && ids.Contains(x.RecipientId) && !_inactive.Contains((scope, x.Token)))];
-            return Task.FromResult(found);
+            var active = _devices.Where(x => x.Scope == scope && ids.Contains(x.RecipientId) && x.IsActive).ToList();
+            return Task.FromResult(PushDeviceLists.WithoutDuplicates(active));
         }
     }
 
@@ -204,6 +251,8 @@ public sealed class InMemoryPushCampaignStore : IPushCampaignStore
         ArgumentNullException.ThrowIfNull(unregisteredTokens);
         var ok = succeededTokens.ToHashSet(StringComparer.Ordinal);
         var failed = failedTokens.ToHashSet(StringComparer.Ordinal);
+        var gone = unregisteredTokens.ToHashSet(StringComparer.Ordinal);
+        var now = DateTimeOffset.UtcNow;
         lock (_gate)
         {
             for (var index = 0; index < _devices.Count; index++)
@@ -216,21 +265,19 @@ public sealed class InMemoryPushCampaignStore : IPushCampaignStore
 
                 if (ok.Contains(device.Token))
                 {
-                    _devices[index] = device with { Failures = 0 };
-                    _inactive.Remove((scope, device.Token));
+                    device = device with { Failures = 0, InactiveSince = null };
                 }
                 else if (failed.Contains(device.Token))
                 {
-                    _devices[index] = device with { Failures = device.Failures + 1 };
+                    device = device with { Failures = device.Failures + 1 };
                 }
-            }
 
-            foreach (var token in unregisteredTokens)
-            {
-                if (_devices.Any(x => x.Scope == scope && x.Token == token))
+                if (gone.Contains(device.Token) && device.IsActive)
                 {
-                    _inactive.Add((scope, token));
+                    device = device with { InactiveSince = now };
                 }
+
+                _devices[index] = device;
             }
         }
 
@@ -245,9 +292,12 @@ public sealed class InMemoryPushCampaignStore : IPushCampaignStore
     {
         lock (_gate)
         {
-            return _inactive.Contains((scope, token));
+            return _devices.Exists(x => x.Scope == scope && x.Token == token && !x.IsActive);
         }
     }
+
+    /// <summary>Null keeps the stored value, an empty string clears it.</summary>
+    private static string? Merge(string? given, string? stored) => given is null ? stored : given.Length == 0 ? null : given;
 
     /// <inheritdoc />
     public Task<IReadOnlyList<PushPreference>> GetPreferencesAsync(AudienceScope scope, IReadOnlyCollection<string> recipientIds, CancellationToken cancellationToken)

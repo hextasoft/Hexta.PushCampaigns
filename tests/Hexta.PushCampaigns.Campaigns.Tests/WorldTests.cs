@@ -297,6 +297,67 @@ public sealed class WorldTests
     }
 
     [Fact]
+    public async Task An_import_never_brings_back_a_device_the_provider_said_is_gone()
+    {
+        var harness = new Harness();
+        await harness.AddAsync("u1");
+        harness.Push.Handler = token => PushDelivery.Failure(token, new PushError(PushErrorCategory.TokenNotRegistered, "Gone"));
+        await harness.ScheduleNowAsync(Platform);
+        await harness.Dispatcher.DispatchDueAsync(Ct);
+        Assert.True(harness.Store.IsInactive(AudienceScope.Users, "u1-Android-0"));
+
+        // A copy from the product's older device table: known (inactive) token, so nothing changes.
+        Assert.False(await harness.Registry.ImportDeviceAsync(AudienceScope.Users, "u1", "u1-Android-0", PushDeviceKind.Android, null, null, Ct));
+        Assert.True(harness.Store.IsInactive(AudienceScope.Users, "u1-Android-0"));
+        Assert.Empty(await harness.Store.GetDevicesAsync(AudienceScope.Users, ["u1"], Ct));
+
+        // A known active token isn't moved to someone else either; an unknown one is added.
+        await harness.Registry.RegisterDeviceAsync(AudienceScope.Users, "u2", "u2-phone", PushDeviceKind.Android, "ta-IN", "Asia/Kolkata", Ct);
+        Assert.False(await harness.Registry.ImportDeviceAsync(AudienceScope.Users, "u3", "u2-phone", PushDeviceKind.Android, "en", null, Ct));
+        Assert.True(await harness.Registry.ImportDeviceAsync(AudienceScope.Users, "u3", " u3-phone ", PushDeviceKind.Ios, "en", "Mars/Olympus", Ct));
+        var kept = Assert.Single(await harness.Store.GetDevicesAsync(AudienceScope.Users, ["u2"], Ct));
+        Assert.Equal(("ta-IN", "Asia/Kolkata"), (kept.Language, kept.TimeZone));
+        var added = Assert.Single(await harness.Store.GetDevicesAsync(AudienceScope.Users, ["u3"], Ct));
+        Assert.Equal(("u3-phone", "en", (string?)null), (added.Token, added.Language, added.TimeZone));
+    }
+
+    [Fact]
+    public async Task Registering_again_without_language_or_time_zone_keeps_them_and_empty_clears_them()
+    {
+        var harness = new Harness();
+        await harness.Registry.RegisterDeviceAsync(AudienceScope.Users, "u1", "phone", PushDeviceKind.Android, "ta-IN", "Asia/Kolkata", Ct);
+
+        await harness.Registry.RegisterDeviceAsync(AudienceScope.Users, "u1", "phone", PushDeviceKind.Android, null, Ct);
+        await harness.Registry.RegisterDeviceAsync(AudienceScope.Users, "u1", "phone", PushDeviceKind.Android, null, "Not/AZone", Ct);
+        var kept = Assert.Single(await harness.Store.GetDevicesAsync(AudienceScope.Users, ["u1"], Ct));
+        Assert.Equal(("ta-IN", "Asia/Kolkata"), (kept.Language, kept.TimeZone));
+
+        await harness.Registry.RegisterDeviceAsync(AudienceScope.Users, "u1", "phone", PushDeviceKind.Android, " ", "", Ct);
+        var cleared = Assert.Single(await harness.Store.GetDevicesAsync(AudienceScope.Users, ["u1"], Ct));
+        Assert.Equal(((string?)null, (string?)null), (cleared.Language, cleared.TimeZone));
+    }
+
+    [Fact]
+    public async Task A_browser_is_one_device_whichever_spelling_of_its_subscription_arrives()
+    {
+        var harness = new Harness();
+        const string Keys = "\"keys\":{\"p256dh\":\" BPk \",\"auth\":\"a1\"}";
+        var fromBrowser = "{\"endpoint\":\"https://Push.Example.com:443/send/abc\",\"expirationTime\":null," + Keys + "}";
+        var canonical = PushDeviceTokens.Browser(new Uri("https://push.example.com/send/abc"), "BPk", "a1");
+
+        // An older version stored the browser's own spelling; registering again replaces it with the canonical one.
+        await harness.Store.UpsertDeviceAsync(new PushDevice(AudienceScope.Users, "u1", fromBrowser, PushDeviceKind.Browser, "ta", DateTimeOffset.UnixEpoch), Ct);
+        await harness.Registry.RegisterDeviceAsync(AudienceScope.Users, "u1", fromBrowser, PushDeviceKind.Browser, null, Ct);
+        var browser = Assert.Single(await harness.Store.GetDevicesAsync(AudienceScope.Users, ["u1"], Ct));
+        Assert.Equal(canonical, browser.Token);
+        Assert.Empty(await harness.Store.FindDevicesAsync(AudienceScope.Users, [fromBrowser], Ct));
+
+        // Any spelling removes it.
+        await harness.Registry.RemoveDeviceAsync(AudienceScope.Users, fromBrowser, Ct);
+        Assert.Empty(await harness.Store.GetDevicesAsync(AudienceScope.Users, ["u1"], Ct));
+    }
+
+    [Fact]
     public async Task Passing_errors_do_not_count_against_a_device()
     {
         var harness = new Harness();

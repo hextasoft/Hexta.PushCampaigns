@@ -23,6 +23,7 @@ public static class AspNetCoreCampaignsBuilderExtensions
         builder.Services.Replace(ServiceDescriptor.Scoped<IPushCallerResolver, TResolver>());
         builder.Services.TryAddSingleton(TimeProvider.System);
         builder.Services.TryAddSingleton<ReceiptLimiter>();
+        AddDevelopmentOpenTokenKey(builder.Services);
         return builder;
     }
 
@@ -39,6 +40,7 @@ public static class AspNetCoreCampaignsBuilderExtensions
         ArgumentNullException.ThrowIfNull(builder);
         builder.Services.TryAddSingleton(TimeProvider.System);
         builder.Services.AddHostedService<CampaignDispatcherService>();
+        AddDevelopmentOpenTokenKey(builder.Services);
         return builder;
     }
 
@@ -82,4 +84,11 @@ public static class AspNetCoreCampaignsBuilderExtensions
         builder.Services.Replace(ServiceDescriptor.Singleton<IPushImageStore>(x => x.GetRequiredService<InMemoryPushImageStore>()));
         return builder;
     }
+
+    /// <summary>
+    /// In Development only, a missing <see cref="EndpointOptions.OpenTokenKey"/> becomes a temporary key for the process
+    /// (with a warning) instead of stopping start-up. Other environments must set it.
+    /// </summary>
+    private static void AddDevelopmentOpenTokenKey(IServiceCollection services) =>
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<Microsoft.Extensions.Options.IPostConfigureOptions<CampaignOptions>, DevelopmentOpenTokenKey>());
 }

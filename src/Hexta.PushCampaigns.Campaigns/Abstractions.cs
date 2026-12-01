@@ -166,11 +166,37 @@ public interface IPushCampaignStore
     /// <returns>True when it was held.</returns>
     Task<bool> TryDeferAsync(Guid id, DateTimeOffset notBefore, CancellationToken cancellationToken);
 
-    /// <summary>Adds a device, or refreshes it when the token is already known in the scope (it may move to another recipient).</summary>
+    /// <summary>
+    /// Adds a device, or refreshes it when the token is already known in the scope, active or not (it may move to
+    /// another recipient). This is a fresh registration: the device is active again with no failures. A null
+    /// <see cref="PushDevice.Language"/> or <see cref="PushDevice.TimeZone"/> keeps the stored value; an empty string
+    /// clears it. <see cref="PushDevice.Failures"/> and <see cref="PushDevice.InactiveSince"/> are ignored.
+    /// </summary>
     /// <param name="device">The device.</param>
     /// <param name="cancellationToken">Cancels the write.</param>
     /// <returns>A task.</returns>
     Task UpsertDeviceAsync(PushDevice device, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Adds a device only when its token is not known in the scope at all, active or inactive, for imports and copies
+    /// from another device list. A known token is left exactly as it is: an import never brings back a device the
+    /// provider said is gone, never moves a device to another recipient and never changes its language or time zone.
+    /// </summary>
+    /// <param name="device">The device (an empty language or time zone is stored as none).</param>
+    /// <param name="cancellationToken">Cancels the write.</param>
+    /// <returns>True when it was added; false when the token was already known.</returns>
+    Task<bool> AddDeviceIfNewAsync(PushDevice device, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The devices in a scope with some tokens, active <b>and inactive</b> (see <see cref="PushDevice.InactiveSince"/>),
+    /// whoever they belong to: "is this token known at all". Tokens are matched exactly; callers pass canonical
+    /// tokens (<see cref="PushDeviceTokens.Normalize"/>).
+    /// </summary>
+    /// <param name="scope">The scope.</param>
+    /// <param name="tokens">The tokens.</param>
+    /// <param name="cancellationToken">Cancels the read.</param>
+    /// <returns>The devices found (none for unknown tokens).</returns>
+    Task<IReadOnlyList<PushDevice>> FindDevicesAsync(AudienceScope scope, IReadOnlyCollection<string> tokens, CancellationToken cancellationToken);
 
     /// <summary>Forgets a device token in a scope.</summary>
     /// <param name="scope">The scope.</param>
@@ -179,7 +205,11 @@ public interface IPushCampaignStore
     /// <returns>A task.</returns>
     Task RemoveDeviceAsync(AudienceScope scope, string token, CancellationToken cancellationToken);
 
-    /// <summary>The active devices of some recipients in a scope (inactive ones, no longer registered, are left out).</summary>
+    /// <summary>
+    /// The active devices of some recipients in a scope (inactive ones, no longer registered, are left out). A browser
+    /// stored under two spellings of the same subscription (from before tokens were canonical) is returned once: the
+    /// most recently registered row.
+    /// </summary>
     /// <param name="scope">The scope.</param>
     /// <param name="recipientIds">The recipients.</param>
     /// <param name="cancellationToken">Cancels the read.</param>
@@ -469,28 +499,59 @@ public interface IPushCampaignDispatcher
 /// <summary>Devices and preferences, as reported by apps and browsers.</summary>
 public interface IPushAudienceRegistry
 {
-    /// <summary>Adds or refreshes a device.</summary>
+    /// <summary>
+    /// Adds or refreshes a device: a fresh registration from the device itself. A known token (even one the provider
+    /// said is gone) becomes active again with no failures, and moves to this recipient. The time zone is kept.
+    /// </summary>
     /// <param name="scope">Users, or a tenant's customers.</param>
     /// <param name="recipientId">Whose device.</param>
-    /// <param name="token">The provider token (for a browser, the Web Push subscription as JSON).</param>
+    /// <param name="token">
+    /// The provider token. For a browser, the Web Push subscription as JSON; it is stored in the canonical form
+    /// (<see cref="PushDeviceTokens.Normalize"/>).
+    /// </param>
     /// <param name="kind">Android, iPhone or browser.</param>
-    /// <param name="language">The device or browser language, or null.</param>
+    /// <param name="language">The device or browser language. Null keeps the stored one; an empty string clears it.</param>
     /// <param name="cancellationToken">Cancels the write.</param>
     /// <returns>A task.</returns>
     Task RegisterDeviceAsync(AudienceScope scope, string recipientId, string token, PushDeviceKind kind, string? language, CancellationToken cancellationToken = default);
 
-    /// <summary>Adds or refreshes a device, with its time zone for quiet hours.</summary>
+    /// <summary>
+    /// Adds or refreshes a device, with its time zone for quiet hours: a fresh registration from the device itself
+    /// (see the other overload).
+    /// </summary>
     /// <param name="scope">Users, or a tenant's customers.</param>
     /// <param name="recipientId">Whose device.</param>
-    /// <param name="token">The provider token (for a browser, the Web Push subscription as JSON).</param>
+    /// <param name="token">The provider token (for a browser, the Web Push subscription as JSON; stored canonical).</param>
     /// <param name="kind">Android, iPhone or browser.</param>
-    /// <param name="language">The device or browser language, or null.</param>
-    /// <param name="timeZone">The device's IANA time zone, or null. One this machine doesn't know is ignored.</param>
+    /// <param name="language">The device or browser language. Null keeps the stored one; an empty string clears it.</param>
+    /// <param name="timeZone">
+    /// The device's IANA time zone. Null keeps the stored one; an empty string clears it. One this machine doesn't know
+    /// is ignored (the stored one is kept).
+    /// </param>
     /// <param name="cancellationToken">Cancels the write.</param>
     /// <returns>A task.</returns>
     Task RegisterDeviceAsync(AudienceScope scope, string recipientId, string token, PushDeviceKind kind, string? language, string? timeZone, CancellationToken cancellationToken = default);
 
-    /// <summary>Forgets a device (signed out, or the browser unsubscribed).</summary>
+    /// <summary>
+    /// Adds a device copied from another list (an import, a one-time copy, a mirror of an older registration table),
+    /// only when its token is not known in the scope at all. Unlike <see cref="RegisterDeviceAsync(AudienceScope, string, string, PushDeviceKind, string?, string?, CancellationToken)"/>
+    /// it never reactivates a device the provider said is gone, never moves a device to another recipient and never
+    /// changes a known device's language or time zone. Safe to run again and on several servers.
+    /// </summary>
+    /// <param name="scope">Users, or a tenant's customers.</param>
+    /// <param name="recipientId">Whose device.</param>
+    /// <param name="token">The provider token (for a browser, the Web Push subscription as JSON; stored canonical).</param>
+    /// <param name="kind">Android, iPhone or browser.</param>
+    /// <param name="language">The device language, or null.</param>
+    /// <param name="timeZone">The device's IANA time zone, or null (an unknown one is ignored).</param>
+    /// <param name="cancellationToken">Cancels the write.</param>
+    /// <returns>True when the device was added; false when its token was already known (active or not).</returns>
+    Task<bool> ImportDeviceAsync(AudienceScope scope, string recipientId, string token, PushDeviceKind kind, string? language, string? timeZone, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Forgets a device (signed out, or the browser unsubscribed). A browser subscription is matched in its canonical
+    /// form, so any spelling of it removes the device.
+    /// </summary>
     /// <param name="scope">The scope.</param>
     /// <param name="token">The token.</param>
     /// <param name="cancellationToken">Cancels the write.</param>

@@ -195,10 +195,10 @@ internal sealed class EntityFrameworkPushCampaignStore<TContext> : IPushCampaign
 
             row.RecipientId = device.RecipientId;
             row.Platform = (int)device.Kind;
-            row.Language = device.Language;
+            row.Language = Merge(device.Language, row.Language);
             row.LastSeenAt = seen;
             row.Failures = 0;
-            row.TimeZone = device.TimeZone;
+            row.TimeZone = Merge(device.TimeZone, row.TimeZone);
             row.InactiveSince = null;
             try
             {
@@ -210,6 +210,68 @@ internal sealed class EntityFrameworkPushCampaignStore<TContext> : IPushCampaign
                 Detach();
             }
         }
+    }
+
+    public async Task<bool> AddDeviceIfNewAsync(PushDevice device, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(device);
+        if (device.Token.Length > PushCampaignsModelBuilderExtensions.TokenMaxLength)
+        {
+            throw new ArgumentException($"The token is longer than {PushCampaignsModelBuilderExtensions.TokenMaxLength} characters.", nameof(device));
+        }
+
+        var kind = (int)device.Scope.Kind;
+        var tenant = TenantKey(device.Scope);
+        var hash = Hash(device.Token);
+        if (await Devices.AnyAsync(x => x.ScopeKind == kind && x.TenantKey == tenant && x.TokenHash == hash, cancellationToken).ConfigureAwait(false))
+        {
+            return false;
+        }
+
+        var seen = ToDb(device.RegisteredAt);
+        Devices.Add(new DeviceRow
+        {
+            ScopeKind = kind,
+            TenantKey = tenant,
+            TokenHash = hash,
+            Token = device.Token,
+            RecipientId = device.RecipientId,
+            Platform = (int)device.Kind,
+            Language = Merge(device.Language, null),
+            TimeZone = Merge(device.TimeZone, null),
+            FirstSeenAt = seen,
+            LastSeenAt = seen,
+        });
+        try
+        {
+            await SaveAsync(cancellationToken).ConfigureAwait(false);
+            return true;
+        }
+        catch (DbUpdateException)
+        {
+            // Added at the same moment by another import or registration: it is known now, which is all an import wants.
+            Detach();
+            return false;
+        }
+    }
+
+    public async Task<IReadOnlyList<PushDevice>> FindDevicesAsync(AudienceScope scope, IReadOnlyCollection<string> tokens, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(scope);
+        ArgumentNullException.ThrowIfNull(tokens);
+        var kind = (int)scope.Kind;
+        var tenant = TenantKey(scope);
+        var found = new List<PushDevice>();
+        foreach (var hashes in tokens.Select(Hash).Distinct(StringComparer.Ordinal).Chunk(500))
+        {
+            var rows = await Devices.AsNoTracking()
+                .Where(x => x.ScopeKind == kind && x.TenantKey == tenant && hashes.Contains(x.TokenHash))
+                .OrderBy(x => x.Id)
+                .ToListAsync(cancellationToken).ConfigureAwait(false);
+            found.AddRange(rows.Select(ToDevice));
+        }
+
+        return found;
     }
 
     public async Task RemoveDeviceAsync(AudienceScope scope, string token, CancellationToken cancellationToken)
@@ -238,7 +300,7 @@ internal sealed class EntityFrameworkPushCampaignStore<TContext> : IPushCampaign
             .Where(x => x.ScopeKind == kind && x.TenantKey == tenant && x.InactiveSince == null && ids.Contains(x.RecipientId))
             .OrderBy(x => x.Id)
             .ToListAsync(cancellationToken).ConfigureAwait(false);
-        return [.. rows.Select(ToDevice)];
+        return PushDeviceLists.WithoutDuplicates(rows.Select(ToDevice));
     }
 
     public async Task RecordDeviceOutcomesAsync(AudienceScope scope, IReadOnlyCollection<string> succeededTokens, IReadOnlyCollection<string> failedTokens, IReadOnlyCollection<string> unregisteredTokens, CancellationToken cancellationToken)

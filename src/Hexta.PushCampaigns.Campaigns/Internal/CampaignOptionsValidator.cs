@@ -68,6 +68,11 @@ internal sealed partial class CampaignOptionsValidator : IValidateOptions<Campai
         CheckSenders(failures, options.Senders);
         CheckDimensions(failures, options.Dimensions);
         CheckLinks(failures, options.Links);
+        if (!string.IsNullOrWhiteSpace(options.LinkBaseUrl)
+            && (!Uri.TryCreate(options.LinkBaseUrl.Trim(), UriKind.Absolute, out var linkBase) || linkBase.Scheme != Uri.UriSchemeHttps || !string.IsNullOrEmpty(linkBase.Query) || !string.IsNullOrEmpty(linkBase.Fragment)))
+        {
+            failures.Add($"LinkBaseUrl \"{options.LinkBaseUrl}\" must be an absolute https address without a query, such as \"https://app.example.com\".");
+        }
 
         if (options.FestivalCalendar is { Enabled: true } calendar && calendar.Source != FestivalCalendarOptions.BuiltInIndia)
         {
@@ -94,7 +99,7 @@ internal sealed partial class CampaignOptionsValidator : IValidateOptions<Campai
             {
                 failures.Add(string.Create(
                     CultureInfo.InvariantCulture,
-                    $"Endpoints.OpenTokenKey must be a secret of at least {OpenTokens.MinKeyLength} characters (from a secret store or an environment variable)."));
+                    $"Endpoints.OpenTokenKey must be a secret of at least {OpenTokens.MinKeyLength} characters (from a secret store or an environment variable). Only in the Development environment, with the endpoints package, does a missing key become a temporary one."));
             }
 
             CheckRange(failures, "Endpoints.OpenTokenDays", options.Endpoints.OpenTokenDays, 1, 365);

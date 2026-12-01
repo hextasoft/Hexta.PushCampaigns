@@ -104,10 +104,20 @@ public sealed record PushOption(string Value, string Label);
 /// <param name="RecipientId">Whose device it is.</param>
 /// <param name="Token">The provider's token (a Web Push subscription for browsers, serialised by the provider).</param>
 /// <param name="Kind">Android, iPhone or browser.</param>
-/// <param name="Language">The device's or browser's language when it registered, or null.</param>
+/// <param name="Language">
+/// The device's or browser's language, or null. When saved with <see cref="IPushCampaignStore.UpsertDeviceAsync"/>:
+/// null keeps the stored language, an empty string clears it.
+/// </param>
 /// <param name="RegisteredAt">When it registered or was last refreshed (last seen).</param>
 /// <param name="Failures">Campaign sends to this device that failed in a row; a successful send resets it. Kept by the store.</param>
-/// <param name="TimeZone">The device's or browser's time zone (IANA id) when it registered, or null.</param>
+/// <param name="TimeZone">
+/// The device's or browser's time zone (IANA id), or null. When saved: null keeps the stored zone, an empty string
+/// clears it.
+/// </param>
+/// <param name="InactiveSince">
+/// When the provider said the token is no longer registered, or null while it is active. Kept by the store; inactive
+/// devices are never sent to and only <see cref="IPushCampaignStore.FindDevicesAsync"/> returns them.
+/// </param>
 public sealed record PushDevice(
     AudienceScope Scope,
     string RecipientId,
@@ -116,7 +126,12 @@ public sealed record PushDevice(
     string? Language,
     DateTimeOffset RegisteredAt,
     int Failures = 0,
-    string? TimeZone = null);
+    string? TimeZone = null,
+    DateTimeOffset? InactiveSince = null)
+{
+    /// <summary>True while the device can be sent to: the provider has not said it is gone.</summary>
+    public bool IsActive => InactiveSince is null;
+}
 
 /// <summary>A person's choices about campaign pushes.</summary>
 /// <param name="Scope">Users, or a tenant's customers.</param>
@@ -522,6 +537,15 @@ public static class CampaignDataKeys
     /// address. Left out when the campaign has no link. <see cref="PushNotification.Link"/> is never set.
     /// </summary>
     public const string Link = "link";
+
+    /// <summary>
+    /// Browser pushes only: the page a tap opens, already resolved, so a service worker needs no list of link keys.
+    /// An https address link as it is; a link key becomes <see cref="CampaignOptions.LinkBaseUrl"/> plus the key's
+    /// path (an absolute https address), or the path alone ("/plan") when no base address is configured, which a
+    /// service worker resolves against its own origin. Left out when the campaign has no link or the key is no longer
+    /// configured. <see cref="Link"/> still carries the key.
+    /// </summary>
+    public const string Url = "url";
 
     /// <summary>The Android notification channel (<see cref="ChannelOptions.AndroidChannelId"/>, "offers" by default).</summary>
     public const string Channel = "channel";

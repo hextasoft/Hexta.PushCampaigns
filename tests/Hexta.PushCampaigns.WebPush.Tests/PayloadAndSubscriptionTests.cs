@@ -129,6 +129,30 @@ public sealed class PayloadAndSubscriptionTests
     }
 
     [Fact]
+    public void Every_spelling_of_one_subscription_gives_the_same_canonical_token()
+    {
+        const string Keys = "\"keys\":{\"p256dh\":\"BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4\",\"auth\":\"BTBZMqHH6r4Tts7J_aSIgg\"}";
+        const string Canonical = "{\"endpoint\":\"https://web.push.apple.com/QAbc\"," + Keys + "}";
+        string[] spellings =
+        [
+            "{\"endpoint\":\"https://Web.Push.Apple.com:443/QAbc\",\"expirationTime\":null," + Keys + "}",
+            " {\"keys\":{\"auth\":\"BTBZMqHH6r4Tts7J_aSIgg\",\"p256dh\":\"BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4\"},\"endpoint\":\"https://web.push.apple.com/QAbc\"} ",
+            Canonical,
+        ];
+
+        foreach (var spelling in spellings)
+        {
+            Assert.Equal(Canonical, PushDeviceTokens.Normalize(spelling));
+            Assert.Equal(Canonical, WebPushSubscription.Parse(spelling.Trim()).ToToken());
+        }
+
+        Assert.Equal(Canonical, new WebPushSubscription(new Uri("https://WEB.push.apple.com:443/QAbc"), " BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4", "BTBZMqHH6r4Tts7J_aSIgg ").ToToken());
+        Assert.Equal(Canonical, PushDeviceTokens.TryBrowser("https://web.push.apple.com/QAbc", "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4", "BTBZMqHH6r4Tts7J_aSIgg"));
+        Assert.Null(PushDeviceTokens.TryBrowser("http://web.push.apple.com/QAbc", "k", "a"));
+        Assert.Equal("fcm-token", PushDeviceTokens.Normalize(" fcm-token "));
+    }
+
+    [Fact]
     public void Browser_json_with_expiration_time_is_accepted()
     {
         const string fromBrowser = """{"endpoint":"https://web.push.apple.com/QAbc","expirationTime":null,"keys":{"p256dh":"BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4","auth":"BTBZMqHH6r4Tts7J_aSIgg"}}""";

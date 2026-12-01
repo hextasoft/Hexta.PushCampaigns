@@ -86,6 +86,22 @@ app.MapPushCampaigns("/api/push");
 logs, so the Angular or React pages and the apps can be tried without keys: `cd samples/Hexta.PushCampaigns.Sample.Campaigns`,
 `dotnet run`, then http://localhost:5180. See its README.
 
+### The open-token key
+
+Every campaign push carries a signed token so the app can report "opened" before sign-in finishes. Set
+`PushCampaigns:Campaigns:Endpoints:OpenTokenKey` to a secret of at least 32 characters (for example
+`openssl rand -base64 48`) in a secret store or an environment variable, and never change it once campaigns are out.
+Start-up fails without it in every environment except **Development**, where the endpoints package uses a temporary
+key for the process and logs a warning (opens of pushes sent before a restart can't be reported then).
+
+### Devices
+
+Apps and browsers register with `PUT /devices`; a registration that leaves out the language or time zone keeps the
+stored ones. A browser subscription is always stored in one canonical form (`PushDeviceTokens`), so one browser is one
+device. To copy devices from an older table of your own, use `IPushAudienceRegistry.ImportDeviceAsync`: it adds only
+tokens it doesn't know and never brings back a device the push service said is gone. Browser pushes carry the page to
+open in `data.url` (set `LinkBaseUrl` to get absolute addresses).
+
 ### Pictures on Linux
 
 `Hexta.PushCampaigns.Images.SkiaSharp` uses SkiaSharp (MIT). Its native library comes in a separate package: on Linux

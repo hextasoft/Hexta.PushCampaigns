@@ -17,27 +17,68 @@ internal sealed class PushAudienceRegistry : IPushAudienceRegistry
     public Task RegisterDeviceAsync(AudienceScope scope, string recipientId, string token, PushDeviceKind kind, string? language, CancellationToken cancellationToken = default) =>
         RegisterDeviceAsync(scope, recipientId, token, kind, language, null, cancellationToken);
 
-    public Task RegisterDeviceAsync(AudienceScope scope, string recipientId, string token, PushDeviceKind kind, string? language, string? timeZone, CancellationToken cancellationToken = default)
+    public async Task RegisterDeviceAsync(AudienceScope scope, string recipientId, string token, PushDeviceKind kind, string? language, string? timeZone, CancellationToken cancellationToken = default)
+    {
+        var device = Device(scope, recipientId, token, kind, language, timeZone);
+        await _store.UpsertDeviceAsync(device, cancellationToken).ConfigureAwait(false);
+
+        // The same subscription stored before under another spelling (before tokens were canonical) goes away.
+        var given = token.Trim();
+        if (!string.Equals(given, device.Token, StringComparison.Ordinal))
+        {
+            await _store.RemoveDeviceAsync(scope, given, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    public Task<bool> ImportDeviceAsync(AudienceScope scope, string recipientId, string token, PushDeviceKind kind, string? language, string? timeZone, CancellationToken cancellationToken = default)
+    {
+        var device = Device(scope, recipientId, token, kind, language, timeZone);
+        return _store.AddDeviceIfNewAsync(device, cancellationToken);
+    }
+
+    public async Task RemoveDeviceAsync(AudienceScope scope, string token, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(scope);
+        ArgumentException.ThrowIfNullOrEmpty(token);
+        var canonical = PushDeviceTokens.Normalize(token);
+        await _store.RemoveDeviceAsync(scope, canonical, cancellationToken).ConfigureAwait(false);
+        if (!string.Equals(canonical, token, StringComparison.Ordinal))
+        {
+            await _store.RemoveDeviceAsync(scope, token, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
+    /// The device a registration describes, with its token in the canonical form. Language and time zone: null keeps
+    /// the stored value, an empty string (or white space) clears it; a time zone this machine doesn't know is ignored
+    /// (the stored one is kept) rather than failing the app's registration.
+    /// </summary>
+    private PushDevice Device(AudienceScope scope, string recipientId, string token, PushDeviceKind kind, string? language, string? timeZone)
     {
         ArgumentNullException.ThrowIfNull(scope);
         ArgumentException.ThrowIfNullOrEmpty(recipientId);
-        ArgumentException.ThrowIfNullOrEmpty(token);
+        ArgumentException.ThrowIfNullOrWhiteSpace(token);
         if (!Enum.IsDefined(kind))
         {
             throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unknown device kind.");
         }
 
-        // A zone this machine doesn't know is dropped rather than failing the app's registration.
-        var zone = !string.IsNullOrWhiteSpace(timeZone) && TimeZones.TryFind(timeZone.Trim(), out _) ? timeZone.Trim() : null;
-        var device = new PushDevice(scope, recipientId, token, kind, string.IsNullOrWhiteSpace(language) ? null : language.Trim(), _time.GetUtcNow(), 0, zone);
-        return _store.UpsertDeviceAsync(device, cancellationToken);
-    }
+        string? zone;
+        if (timeZone is null)
+        {
+            zone = null;
+        }
+        else if (string.IsNullOrWhiteSpace(timeZone))
+        {
+            zone = string.Empty;
+        }
+        else
+        {
+            zone = TimeZones.TryFind(timeZone.Trim(), out _) ? timeZone.Trim() : null;
+        }
 
-    public Task RemoveDeviceAsync(AudienceScope scope, string token, CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(scope);
-        ArgumentException.ThrowIfNullOrEmpty(token);
-        return _store.RemoveDeviceAsync(scope, token, cancellationToken);
+        var tag = language?.Trim();
+        return new PushDevice(scope, recipientId, PushDeviceTokens.Normalize(token), kind, tag, _time.GetUtcNow(), 0, zone);
     }
 
     public Task SetPreferenceAsync(PushPreference preference, CancellationToken cancellationToken = default)

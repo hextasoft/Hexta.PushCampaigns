@@ -72,6 +72,37 @@ internal sealed class CampaignMessages
         }
     }
 
+    /// <summary>
+    /// Where a browser tap goes: an https address as it is; a link key's path on <see cref="CampaignOptions.LinkBaseUrl"/>,
+    /// or the path alone without one; null for a key that is no longer configured.
+    /// </summary>
+    internal string? BrowserUrl(string link)
+    {
+        if (link.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+        {
+            return link;
+        }
+
+        var path = _options.Links?.FirstOrDefault(x => string.Equals(x?.Key, link, StringComparison.Ordinal))?.Path;
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            // Content may also link to a path directly.
+            path = link.StartsWith('/') ? link : null;
+        }
+
+        if (path is null)
+        {
+            return null;
+        }
+
+        if (string.IsNullOrWhiteSpace(_options.LinkBaseUrl))
+        {
+            return path;
+        }
+
+        return _options.LinkBaseUrl.Trim().TrimEnd('/') + (path.StartsWith('/') ? path : "/" + path);
+    }
+
     private PushNotification Create(Guid campaignId, CampaignContent content, PushDeviceKind kind, IReadOnlyList<string> tokens, string? openToken, bool isTest)
     {
         var id = campaignId.ToString("D");
@@ -92,6 +123,12 @@ internal sealed class CampaignMessages
         if (!string.IsNullOrEmpty(content.Link))
         {
             data[CampaignDataKeys.Link] = content.Link;
+
+            // Browsers also get the page itself, so the service worker opens it without its own list of keys.
+            if (kind == PushDeviceKind.Browser && BrowserUrl(content.Link) is { } url)
+            {
+                data[CampaignDataKeys.Url] = url;
+            }
         }
 
         if (openToken is not null)

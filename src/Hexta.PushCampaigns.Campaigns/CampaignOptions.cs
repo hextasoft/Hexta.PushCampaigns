@@ -46,6 +46,14 @@ public sealed class CampaignOptions
     /// <summary>Places in the application a campaign can link to, offered as a list in the editor.</summary>
     public IList<LinkOptions> Links { get; set; } = [];
 
+    /// <summary>
+    /// The web application's https address that a link's <see cref="LinkOptions.Path"/> is resolved against for
+    /// browsers, for example "https://app.example.com". Browser pushes carry the page in the data key
+    /// <see cref="CampaignDataKeys.Url"/>: this address plus the path, or the path alone when this is empty (a service
+    /// worker resolves it against its own origin). Optional.
+    /// </summary>
+    public string? LinkBaseUrl { get; set; }
+
     /// <summary>The festival calendar that suggests campaigns.</summary>
     public FestivalCalendarOptions FestivalCalendar { get; set; } = new();
 
@@ -407,7 +415,9 @@ public sealed class EndpointOptions
     /// <summary>
     /// The secret that signs the open token in every campaign push (HMAC-SHA256), so an app can report an open
     /// before sign-in finishes. At least 32 characters; keep it in a secret store, never in the repository. It is
-    /// never logged. Changing it makes tokens already sent unusable.
+    /// never logged. Changing it makes tokens already sent unusable. Required in every environment except Development,
+    /// where the endpoints package (AddCampaignEndpoints or AddCampaignDispatcherService) uses a temporary key for the
+    /// process with a warning when it is missing.
     /// </summary>
     public string? OpenTokenKey { get; set; }
 

@@ -25,6 +25,9 @@ internal static class RowMapping
 
     public static string Hash(string token) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
 
+    /// <summary>Null keeps the stored value, an empty string clears it.</summary>
+    public static string? Merge(string? given, string? stored) => given is null ? stored : given.Length == 0 ? null : given;
+
     public static string Kinds(IEnumerable<PushDeviceKind>? kinds) =>
         kinds is null ? string.Empty : string.Join(',', kinds.Select(x => ((int)x).ToString(CultureInfo.InvariantCulture)));
 
@@ -99,7 +102,8 @@ internal static class RowMapping
         row.Language,
         FromDb(row.LastSeenAt),
         row.Failures,
-        row.TimeZone);
+        row.TimeZone,
+        FromDb(row.InactiveSince));
 
     public static PushPreference ToPreference(PreferenceRow row) => new(
         row.ScopeKind == (int)PushSenderKind.Tenant

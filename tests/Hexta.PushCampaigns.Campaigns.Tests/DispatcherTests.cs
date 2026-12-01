@@ -194,6 +194,34 @@ public sealed class DispatcherTests
     }
 
     [Fact]
+    public async Task Browsers_get_the_page_itself_and_phones_only_the_link_key()
+    {
+        var withoutBase = new Harness();
+        await withoutBase.AddAsync("u1", devices: [PushDeviceKind.Android, PushDeviceKind.Ios, PushDeviceKind.Browser]);
+        await withoutBase.ScheduleNowAsync(Platform, contents: [new CampaignContent("en", "Diwali", "Offer", null, "plan")]);
+        await withoutBase.Dispatcher.DispatchDueAsync(Ct);
+
+        var browser = withoutBase.Push.To("u1-Browser-2");
+        Assert.Equal(("plan", "/business/plan"), (browser.Data[CampaignDataKeys.Link], browser.Data[CampaignDataKeys.Url]));
+        Assert.Null(browser.Link);
+        Assert.False(withoutBase.Push.To("u1-Android-0").Data.ContainsKey(CampaignDataKeys.Url));
+        Assert.False(withoutBase.Push.To("u1-Ios-1").Data.ContainsKey(CampaignDataKeys.Url));
+
+        var withBase = new Harness(x => x.LinkBaseUrl = "https://app.example.com/");
+        await withBase.AddAsync("u1", devices: [PushDeviceKind.Browser]);
+        await withBase.AddAsync("u2", devices: [PushDeviceKind.Browser]);
+        await withBase.ScheduleNowAsync(Platform, contents: [new CampaignContent("en", "Diwali", "Offer", null, "plan")]);
+        await withBase.Dispatcher.DispatchDueAsync(Ct);
+        Assert.Equal("https://app.example.com/business/plan", withBase.Push.To("u1-Browser-0").Data[CampaignDataKeys.Url]);
+
+        var address = new Harness(x => x.LinkBaseUrl = "https://app.example.com");
+        await address.AddAsync("u1", devices: [PushDeviceKind.Browser]);
+        await address.ScheduleNowAsync(Platform, contents: [new CampaignContent("en", "Diwali", "Offer", null, "https://example.com/blog")]);
+        await address.Dispatcher.DispatchDueAsync(Ct);
+        Assert.Equal("https://example.com/blog", address.Push.To("u1-Browser-0").Data[CampaignDataKeys.Url]);
+    }
+
+    [Fact]
     public async Task Each_kind_of_device_goes_through_the_provider_configured_for_it()
     {
         var harness = new Harness(options => options.Providers[PushDeviceKind.Browser] = "WebPush");

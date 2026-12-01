@@ -194,18 +194,27 @@ when no picture store is registered. Unused pictures are not deleted (a later ph
 
 | Method | Route | Body |
 |---|---|---|
-| PUT | `/devices` | `{ "token": "…", "platform": "android\|ios\|browser", "language": "ta-IN", "timeZone": "Asia/Kolkata", "subscription": { "endpoint", "p256dh", "auth" } }` → 204. Browsers send `subscription` (stored as the standard PushSubscription JSON) instead of `token`. `language` is a BCP 47 tag, `timeZone` an IANA id (unknown ones are ignored) |
-| DELETE | `/devices` | `{ "token" }` or `{ "subscription" }` → 204; only the caller's own device |
+| PUT | `/devices` | `{ "token": "…", "platform": "android\|ios\|browser", "language": "ta-IN", "timeZone": "Asia/Kolkata", "subscription": { "endpoint", "p256dh", "auth" } }` → 204. A fresh registration from the device itself: a known token becomes active again (even one the push service said is gone). Browsers send `subscription` instead of `token` (or the browser's own `JSON.stringify(subscription)` as `token`); either way it is stored in one canonical form (see below), so a browser is one device. `language` is a BCP 47 tag, `timeZone` an IANA id (unknown ones are ignored). **A field left out keeps what is stored; a field sent as `null` or `""` clears it** |
+| DELETE | `/devices` | `{ "token" }` or `{ "subscription" }` → 204; only the caller's own device; any spelling of the same browser subscription matches |
 | GET | `/preferences` | `{ "offers": true, "language": null, "timeZone": null }` |
 | PUT | `/preferences` | only the fields sent change: `{ "offers": false }`, `{ "language": "hi" }`, `{ "timeZone": "Asia/Dubai" }`, `null` clears |
 | POST | `/opened` | `{ "campaignId"?, "openToken" }` → 204, or 400 when the token is invalid, expired or for another campaign. No sign-in |
 | POST | `/delivered` | the same; counted once per person; no sign-in |
 | POST | `/actions` | `{ "campaignId", "action": "plan-paid" }` → 204 (signed-in recipient; most products report actions from their own code with `IPushCampaignEvents`) |
 
+Canonical browser token (`PushDeviceTokens` in the core package, also what `WebPushSubscription.ToToken()` gives):
+compact JSON `{"endpoint":"…","keys":{"p256dh":"…","auth":"…"}}` with the endpoint as an absolute https address in
+normalised form (lower-case host, no default port) and the keys trimmed; `expirationTime` and other members are
+dropped. Device lists read by the engine return one device per subscription even if an older version stored two
+spellings.
+
 ## Push payload (what the engine sends; the apps read it)
 
 Data keys (FCM data message / Web Push JSON): `campaignId`, `title`, `body`, `image` (light; absent without a picture),
 `imageDark`, `link`, `channel` (`offers` by default), `openToken`; `test` = `"1"` on test sends (no `openToken`).
+Browser pushes also carry `url`: the page a tap opens, already resolved (an https link as it is; a link key as
+`LinkBaseUrl` + its path, or the path alone such as `/business/plan` when `LinkBaseUrl` is not set, for the service
+worker to resolve against its own origin), so a service worker needs no list of link keys. `link` keeps the key.
 
 - Android: data only (the app builds the notification), high priority, collapse key = campaign id.
 - iPhone: an alert with title and body, the same data, `mutable-content: 1` on every push, `content-available` off.

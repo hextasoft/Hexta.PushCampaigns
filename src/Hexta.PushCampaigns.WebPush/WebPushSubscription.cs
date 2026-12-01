@@ -37,27 +37,13 @@ public sealed record WebPushSubscription
     public string Auth { get; }
 
     /// <summary>
-    /// The device token for this subscription: compact JSON, the same as the browser's
-    /// <c>JSON.stringify(subscription)</c> without <c>expirationTime</c>:
-    /// <c>{"endpoint":"…","keys":{"p256dh":"…","auth":"…"}}</c>.
+    /// The device token for this subscription, in the one canonical form (<see cref="PushDeviceTokens.Browser"/>):
+    /// compact JSON <c>{"endpoint":"…","keys":{"p256dh":"…","auth":"…"}}</c>, without <c>expirationTime</c>, with
+    /// the endpoint as <see cref="Uri.AbsoluteUri"/> and the keys trimmed. The campaign endpoints and registry write
+    /// the same form, so one browser is always one device.
     /// </summary>
     /// <returns>The token.</returns>
-    public string ToToken()
-    {
-        var buffer = new System.Buffers.ArrayBufferWriter<byte>(256);
-        using (var writer = new Utf8JsonWriter(buffer))
-        {
-            writer.WriteStartObject();
-            writer.WriteString("endpoint", Endpoint.OriginalString);
-            writer.WriteStartObject("keys");
-            writer.WriteString("p256dh", P256dh);
-            writer.WriteString("auth", Auth);
-            writer.WriteEndObject();
-            writer.WriteEndObject();
-        }
-
-        return System.Text.Encoding.UTF8.GetString(buffer.WrittenSpan);
-    }
+    public string ToToken() => PushDeviceTokens.Browser(Endpoint, P256dh, Auth);
 
     /// <summary>
     /// Reads a device token: the subscription JSON a browser gives (<c>endpoint</c> and <c>keys.p256dh</c>,

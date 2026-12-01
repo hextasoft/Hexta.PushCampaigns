@@ -203,13 +203,96 @@ public abstract class StoreContractTests : IDisposable
 
         Assert.Empty(await Store().GetDevicesAsync(ShopA, ["c1"], Ct));
         var moved = Assert.Single(await Store().GetDevicesAsync(ShopA, ["c2"], Ct));
-        Assert.Equal(("en", Noon.AddHours(1), (string?)null), (moved.Language, moved.RegisteredAt, moved.TimeZone));
+        Assert.Equal(("en", Noon.AddHours(1), "Asia/Kolkata"), (moved.Language, moved.RegisteredAt, moved.TimeZone));
         Assert.Single(await Store().GetDevicesAsync(ShopB, ["c1"], Ct));
         Assert.Empty(await Store().GetDevicesAsync(AudienceScope.Users, ["c1", "c2"], Ct));
 
         await Store().RemoveDeviceAsync(ShopA, "token-1", Ct);
         Assert.Empty(await Store().GetDevicesAsync(ShopA, ["c2"], Ct));
         Assert.Single(await Store().GetDevicesAsync(ShopB, ["c1"], Ct));
+    }
+
+    [Fact]
+    public async Task Saving_a_device_again_keeps_language_and_time_zone_unless_cleared()
+    {
+        await Store().UpsertDeviceAsync(new PushDevice(AudienceScope.Users, "u1", "phone", PushDeviceKind.Android, "ta-IN", Noon, 0, "Asia/Kolkata"), Ct);
+
+        // Null: the registration doesn't say, so what is stored stays.
+        await Store().UpsertDeviceAsync(new PushDevice(AudienceScope.Users, "u1", "phone", PushDeviceKind.Android, null, Noon.AddHours(1)), Ct);
+        var kept = Assert.Single(await Store().GetDevicesAsync(AudienceScope.Users, ["u1"], Ct));
+        Assert.Equal(("ta-IN", "Asia/Kolkata", Noon.AddHours(1)), (kept.Language, kept.TimeZone, kept.RegisteredAt));
+
+        // A new value replaces; an empty string clears.
+        await Store().UpsertDeviceAsync(new PushDevice(AudienceScope.Users, "u1", "phone", PushDeviceKind.Android, "hi-IN", Noon, 0, string.Empty), Ct);
+        var changed = Assert.Single(await Store().GetDevicesAsync(AudienceScope.Users, ["u1"], Ct));
+        Assert.Equal(("hi-IN", (string?)null), (changed.Language, changed.TimeZone));
+
+        await Store().UpsertDeviceAsync(new PushDevice(AudienceScope.Users, "u1", "phone", PushDeviceKind.Android, string.Empty, Noon), Ct);
+        Assert.Null(Assert.Single(await Store().GetDevicesAsync(AudienceScope.Users, ["u1"], Ct)).Language);
+
+        // A brand-new device given "" stores none.
+        await Store().UpsertDeviceAsync(new PushDevice(AudienceScope.Users, "u2", "tablet", PushDeviceKind.Android, string.Empty, Noon, 0, string.Empty), Ct);
+        var fresh = Assert.Single(await Store().GetDevicesAsync(AudienceScope.Users, ["u2"], Ct));
+        Assert.Equal(((string?)null, (string?)null), (fresh.Language, fresh.TimeZone));
+    }
+
+    [Fact]
+    public async Task Find_devices_sees_inactive_ones_in_the_scope_only()
+    {
+        await Store().UpsertDeviceAsync(new PushDevice(ShopA, "c1", "live", PushDeviceKind.Android, "ta", Noon), Ct);
+        await Store().UpsertDeviceAsync(new PushDevice(ShopA, "c2", "dead", PushDeviceKind.Android, null, Noon), Ct);
+        await Store().UpsertDeviceAsync(new PushDevice(ShopB, "c9", "other-shop", PushDeviceKind.Android, null, Noon), Ct);
+        await Store().RecordDeviceOutcomesAsync(ShopA, [], [], ["dead"], Ct);
+
+        Assert.Empty(await Store().GetDevicesAsync(ShopA, ["c2"], Ct));
+        var found = (await Store().FindDevicesAsync(ShopA, ["live", "dead", "other-shop", "unknown"], Ct)).ToDictionary(x => x.Token);
+        Assert.Equal(["dead", "live"], found.Keys.Order());
+        Assert.True(found["live"].IsActive);
+        Assert.False(found["dead"].IsActive);
+        Assert.NotNull(found["dead"].InactiveSince);
+        Assert.Equal("c2", found["dead"].RecipientId);
+        Assert.Empty(await Store().FindDevicesAsync(ShopA, [], Ct));
+    }
+
+    [Fact]
+    public async Task Add_if_new_never_brings_back_moves_or_changes_a_known_device()
+    {
+        await Store().UpsertDeviceAsync(new PushDevice(AudienceScope.Users, "u1", "known", PushDeviceKind.Android, "ta-IN", Noon, 0, "Asia/Kolkata"), Ct);
+        await Store().UpsertDeviceAsync(new PushDevice(AudienceScope.Users, "u1", "gone", PushDeviceKind.Android, null, Noon), Ct);
+        await Store().RecordDeviceOutcomesAsync(AudienceScope.Users, [], [], ["gone"], Ct);
+
+        Assert.False(await Store().AddDeviceIfNewAsync(new PushDevice(AudienceScope.Users, "u2", "known", PushDeviceKind.Ios, "en", Noon.AddHours(1)), Ct));
+        Assert.False(await Store().AddDeviceIfNewAsync(new PushDevice(AudienceScope.Users, "u1", "gone", PushDeviceKind.Android, null, Noon.AddHours(1)), Ct));
+        Assert.True(await Store().AddDeviceIfNewAsync(new PushDevice(AudienceScope.Users, "u3", "new", PushDeviceKind.Ios, "hi", Noon, 0, string.Empty), Ct));
+        Assert.True(await Store().AddDeviceIfNewAsync(new PushDevice(ShopA, "c1", "known", PushDeviceKind.Browser, null, Noon), Ct));
+
+        var known = Assert.Single(await Store().GetDevicesAsync(AudienceScope.Users, ["u1"], Ct));
+        Assert.Equal(("known", PushDeviceKind.Android, "ta-IN", "Asia/Kolkata", Noon), (known.Token, known.Kind, known.Language, known.TimeZone, known.RegisteredAt));
+        Assert.Empty(await Store().GetDevicesAsync(AudienceScope.Users, ["u2"], Ct));
+        var added = Assert.Single(await Store().GetDevicesAsync(AudienceScope.Users, ["u3"], Ct));
+        Assert.Equal(("hi", (string?)null, 0), (added.Language, added.TimeZone, added.Failures));
+        Assert.False(Assert.Single(await Store().FindDevicesAsync(AudienceScope.Users, ["gone"], Ct)).IsActive);
+
+        // A fresh registration from the device itself does bring it back.
+        await Store().UpsertDeviceAsync(new PushDevice(AudienceScope.Users, "u1", "gone", PushDeviceKind.Android, null, Noon.AddHours(2)), Ct);
+        Assert.True(Assert.Single(await Store().FindDevicesAsync(AudienceScope.Users, ["gone"], Ct)).IsActive);
+    }
+
+    [Fact]
+    public async Task One_browser_stored_under_two_spellings_is_read_once()
+    {
+        const string Keys = "\"keys\":{\"p256dh\":\"BPk\",\"auth\":\"a1\"}";
+        var older = "{\"endpoint\":\"https://Push.Example.com:443/send/abc\"," + Keys + "}";
+        var newer = PushDeviceTokens.Normalize(older);
+        Assert.NotEqual(older, newer);
+
+        await Store().UpsertDeviceAsync(new PushDevice(AudienceScope.Users, "u1", older, PushDeviceKind.Browser, null, Noon), Ct);
+        await Store().UpsertDeviceAsync(new PushDevice(AudienceScope.Users, "u1", newer, PushDeviceKind.Browser, "ta", Noon.AddHours(1)), Ct);
+        await Store().UpsertDeviceAsync(new PushDevice(AudienceScope.Users, "u1", "phone", PushDeviceKind.Android, null, Noon), Ct);
+
+        var devices = await Store().GetDevicesAsync(AudienceScope.Users, ["u1"], Ct);
+        Assert.Equal(2, devices.Count);
+        Assert.Equal(newer, Assert.Single(devices, x => x.Kind == PushDeviceKind.Browser).Token);
     }
 
     [Fact]
