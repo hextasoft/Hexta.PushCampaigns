@@ -42,21 +42,33 @@ internal sealed class PushDiagnostics
 
     public void RecordSend(string provider, PushSendResult result, TimeSpan elapsed)
     {
+        RecordDuration(provider, elapsed);
+        RecordDeliveries(provider, result.Deliveries);
+    }
+
+    /// <summary>Records the duration of one SendAsync call. For a send split across providers, the names joined (ADR 0015).</summary>
+    public void RecordDuration(string provider, TimeSpan elapsed) =>
         _duration?.Record(elapsed.TotalSeconds, new KeyValuePair<string, object?>("push.provider", provider));
+
+    /// <summary>Counts deliveries by outcome for one provider.</summary>
+    public void RecordDeliveries(string provider, IEnumerable<PushDelivery> deliveries)
+    {
         if (_deliveries is null)
         {
             return;
         }
 
-        if (result.SucceededCount > 0)
+        var list = deliveries as IReadOnlyCollection<PushDelivery> ?? deliveries.ToList();
+        var succeeded = list.Count(x => x.Succeeded);
+        if (succeeded > 0)
         {
             _deliveries.Add(
-                result.SucceededCount,
+                succeeded,
                 new KeyValuePair<string, object?>("push.provider", provider),
                 new KeyValuePair<string, object?>("push.outcome", "success"));
         }
 
-        foreach (var group in result.Deliveries.Where(x => !x.Succeeded).GroupBy(x => x.Error!.Category))
+        foreach (var group in list.Where(x => !x.Succeeded).GroupBy(x => x.Error!.Category))
         {
             _deliveries.Add(
                 group.Count(),

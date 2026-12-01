@@ -20,10 +20,42 @@ public abstract record PushTarget
     /// <exception cref="ArgumentNullException"><paramref name="token"/> is null.</exception>
     public static DeviceTarget Device(string token) => new(token);
 
+    /// <summary>Creates a target for one device, sent through the named provider (ADR 0015).</summary>
+    /// <param name="token">The device's registration token from the provider.</param>
+    /// <param name="provider">
+    /// The name of the provider that issued the token, for example "Firebase" or "WebPush"; null for the default provider.
+    /// </param>
+    /// <exception cref="ArgumentNullException"><paramref name="token"/> is null.</exception>
+    public static DeviceTarget Device(string token, string? provider) => new(token, provider);
+
     /// <summary>Creates a target for many devices.</summary>
     /// <param name="tokens">The devices' registration tokens. Duplicates are sent once.</param>
     /// <exception cref="ArgumentNullException"><paramref name="tokens"/> is null.</exception>
     public static DeviceListTarget Devices(IEnumerable<string> tokens) => new(tokens);
+
+    /// <summary>
+    /// Creates a target for many devices, each sent through the provider it names, so one notification can reach phones
+    /// and browsers at once (ADR 0015). Devices that name no provider go to the default provider.
+    /// </summary>
+    /// <param name="devices">The devices. A token listed twice for the same provider is sent once.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="devices"/> or one of its items is null.</exception>
+    public static DeviceListTarget RoutedDevices(IEnumerable<DeviceToken> devices)
+    {
+        ArgumentNullException.ThrowIfNull(devices);
+        var list = devices as IReadOnlyCollection<DeviceToken> ?? devices.ToArray();
+        var tokens = new string[list.Count];
+        var providers = new string?[list.Count];
+        var index = 0;
+        foreach (var device in list)
+        {
+            ArgumentNullException.ThrowIfNull(device, nameof(devices));
+            tokens[index] = device.Token;
+            providers[index] = device.Provider;
+            index++;
+        }
+
+        return new DeviceListTarget(tokens, providers);
+    }
 
     /// <summary>Creates a target for every device subscribed to a topic.</summary>
     /// <param name="name">The topic name, without any "/topics/" prefix.</param>
@@ -51,8 +83,24 @@ public sealed record DeviceTarget : PushTarget
         Token = token;
     }
 
+    /// <summary>Creates a target for one device, sent through the named provider (ADR 0015).</summary>
+    /// <param name="token">The device's registration token from the provider.</param>
+    /// <param name="provider">The name of the provider that issued the token; null for the default provider.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="token"/> is null.</exception>
+    public DeviceTarget(string token, string? provider)
+        : this(token)
+    {
+        Provider = provider;
+    }
+
     /// <summary>The device's registration token.</summary>
     public string Token { get; }
+
+    /// <summary>
+    /// The name of the provider to send through (matched with <see cref="IPushNotificationProvider.Name"/>, ignoring
+    /// case), or null for the default provider. Only needed when several providers are registered.
+    /// </summary>
+    public string? Provider { get; }
 
     internal override string Kind => "device";
 
@@ -72,8 +120,21 @@ public sealed record DeviceListTarget : PushTarget
         Tokens = tokens as IReadOnlyList<string> ?? tokens.ToArray();
     }
 
+    internal DeviceListTarget(IReadOnlyList<string> tokens, IReadOnlyList<string?> providers)
+    {
+        Tokens = tokens;
+        Providers = providers;
+    }
+
     /// <summary>The devices' registration tokens, as given.</summary>
     public IReadOnlyList<string> Tokens { get; }
+
+    /// <summary>
+    /// For a target made with <see cref="PushTarget.RoutedDevices"/>: the provider name for each token, at the same
+    /// index as <see cref="Tokens"/> (a null entry goes to the default provider). Null when the target was made from
+    /// plain tokens, which all go to the default provider.
+    /// </summary>
+    public IReadOnlyList<string?>? Providers { get; }
 
     internal override string Kind => "devices";
 
@@ -121,4 +182,34 @@ public sealed record ConditionTarget : PushTarget
 
     /// <summary>Returns "Condition". The expression is never included.</summary>
     public override string ToString() => "Condition";
+}
+
+/// <summary>
+/// A device token and the name of the provider that issued it, for <see cref="PushTarget.RoutedDevices"/> (ADR 0015).
+/// </summary>
+/// <remarks><see cref="ToString"/> never prints the token.</remarks>
+public sealed record DeviceToken
+{
+    /// <summary>Creates a device token.</summary>
+    /// <param name="token">The device's registration token from the provider.</param>
+    /// <param name="provider">
+    /// The provider's name, for example "Firebase" for phones or "WebPush" for browsers; null for the default provider.
+    /// </param>
+    /// <exception cref="ArgumentNullException"><paramref name="token"/> is null.</exception>
+    public DeviceToken(string token, string? provider)
+    {
+        ArgumentNullException.ThrowIfNull(token);
+        Token = token;
+        Provider = provider;
+    }
+
+    /// <summary>The device's registration token.</summary>
+    public string Token { get; }
+
+    /// <summary>The provider's name (matched ignoring case), or null for the default provider.</summary>
+    public string? Provider { get; }
+
+    /// <summary>Returns "DeviceToken" and the provider name. The token is never included.</summary>
+    /// <returns>A description without the token.</returns>
+    public override string ToString() => Provider is null ? "DeviceToken" : $"DeviceToken ({Provider})";
 }

@@ -178,6 +178,17 @@ public sealed class RegistrationAndLifecycleTests
     }
 
     [Fact]
+    public void Firebase_limits_apply_only_to_recipients_sent_through_firebase()
+    {
+        var services = new ServiceCollection();
+        services.AddPushCampaigns().AddFirebase(options => options.UseApplicationDefaultCredentials = true);
+
+        // Registered for the Firebase provider only (ADR 0015), so another provider's recipients aren't held to FCM limits.
+        Assert.DoesNotContain(services, x => x.ServiceType == typeof(IPushNotificationValidator));
+        Assert.Single(services, x => x.ImplementationType == typeof(FirebaseLimitsValidator));
+    }
+
+    [Fact]
     public void Null_arguments_throw()
     {
         var builder = new ServiceCollection().AddPushCampaigns();

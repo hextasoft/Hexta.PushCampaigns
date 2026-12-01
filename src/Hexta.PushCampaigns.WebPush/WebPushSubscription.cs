@@ -6,7 +6,7 @@ namespace Hexta.PushCampaigns.WebPush;
 
 /// <summary>
 /// A browser's push subscription: the push service endpoint and the browser's keys. The provider takes it as a device
-/// token in the browser's own JSON form (<see cref="ToToken"/>), so it fits <see cref="PushTarget.Device"/> and
+/// token in the browser's own JSON form (<see cref="ToToken"/>), so it fits <see cref="PushTarget.Device(string)"/> and
 /// <see cref="PushTarget.Devices"/> and comes back unchanged as <see cref="PushDelivery.Recipient"/>.
 /// </summary>
 /// <remarks><see cref="ToString"/> never prints the endpoint or keys.</remarks>

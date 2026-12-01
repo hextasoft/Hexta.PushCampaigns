@@ -5,12 +5,18 @@ using Microsoft.Extensions.Options;
 namespace Hexta.PushCampaigns.Internal;
 
 /// <summary>
-/// Validates, plans (de-duplicates and chunks), sends with bounded concurrency, and retries temporary failures.
-/// Singleton: holds no per-call state; everything for a call lives in locals.
+/// Validates, routes each recipient to its provider (ADR 0015), plans (de-duplicates and chunks), sends with bounded
+/// concurrency, and retries temporary failures. Singleton: holds no per-call state; everything for a call lives in locals.
 /// </summary>
 internal sealed class PushNotificationService : IPushNotificationService
 {
-    private readonly IPushNotificationProvider _provider;
+    /// <summary>The provider name in results and metrics when no recipient reached a registered provider.</summary>
+    private const string NoProvider = "none";
+
+    private readonly ProviderRoute[] _routes;
+    private readonly ProviderRoute _defaultRoute;
+    private readonly string _label;
+    private readonly PushError _unknownProvider;
     private readonly IPushNotificationValidator[] _validators;
     private readonly PushCampaignsOptions _options;
     private readonly ILogger _logger;
@@ -21,13 +27,28 @@ internal sealed class PushNotificationService : IPushNotificationService
         IOptions<PushCampaignsOptions> options,
         IEnumerable<IPushNotificationProvider> providers,
         IEnumerable<IPushNotificationValidator> validators,
+        IEnumerable<ProviderValidator> providerValidators,
         ILoggerFactory loggerFactory,
         TimeProvider timeProvider,
         PushDiagnostics diagnostics)
     {
-        // Reading Value runs the options validator first, which explains a missing or duplicate provider clearly.
+        // Reading Value runs the options validator first, which explains a missing provider, a missing default provider
+        // or clashing provider names clearly.
         _options = options.Value;
-        _provider = providers.First();
+
+        var scoped = providerValidators.ToArray();
+        _routes = providers
+            .Select(provider => new ProviderRoute(
+                provider,
+                scoped.Where(x => x.ProviderType.IsInstanceOfType(provider)).Select(x => x.Validator).ToArray()))
+            .ToArray();
+        _defaultRoute = string.IsNullOrWhiteSpace(_options.DefaultProvider)
+            ? _routes[0]
+            : FindRoute(_options.DefaultProvider) ?? throw new InvalidOperationException("The default push provider is not registered.");
+        _label = string.Join(", ", _routes.Select(x => x.Name));
+        _unknownProvider = new PushError(
+            PushErrorCategory.NotSupported,
+            $"The recipient names a push provider that is not registered (registered: {_label}). Nothing was sent to it.");
         _validators = validators.ToArray();
         _logger = loggerFactory.CreateLogger(PushDiagnostics.Name);
         _timeProvider = timeProvider;
@@ -66,7 +87,7 @@ internal sealed class PushNotificationService : IPushNotificationService
         cancellationToken.ThrowIfCancellationRequested();
 
         var started = _timeProvider.GetTimestamp();
-        using var activity = PushDiagnostics.StartSend("push.send_batch", _provider.Name, "batch");
+        using var activity = PushDiagnostics.StartSend("push.send_batch", _label, "batch");
         using var limiter = new SemaphoreSlim(_options.MaxConcurrency);
         var results = new PushSendResult[notifications.Count];
 
@@ -80,42 +101,156 @@ internal sealed class PushNotificationService : IPushNotificationService
         activity?.SetTag("push.notifications", results.Length);
         activity?.SetTag("push.failed", batch.FailedCount);
         Log.BatchCompleted(
-            _logger, _provider.Name, results.Length, batch.SucceededCount, batch.FailedCount,
+            _logger, _label, results.Length, batch.SucceededCount, batch.FailedCount,
             (long)_timeProvider.GetElapsedTime(started).TotalMilliseconds);
         return batch;
     }
 
-    private async Task<PushSendResult> SendOneAsync(
+    /// <summary>
+    /// Sends through one provider when every recipient goes to the same one (always the case with a single provider,
+    /// so that path is unchanged); otherwise splits the recipients by provider.
+    /// </summary>
+    private Task<PushSendResult> SendOneAsync(
         PushNotification notification, SemaphoreSlim limiter, CancellationToken cancellationToken)
+    {
+        switch (notification.Target)
+        {
+            case DeviceTarget device:
+                return FindRoute(device.Provider) is { } deviceRoute
+                    ? SendThroughAsync(deviceRoute, notification, limiter, cancellationToken)
+                    : SendRoutedAsync(notification, [device.Token], [device.Provider], limiter, cancellationToken);
+
+            case DeviceListTarget { Providers: { } providers } list:
+                return SingleRoute(providers) is { } listRoute
+                    ? SendThroughAsync(listRoute, notification, limiter, cancellationToken)
+                    : SendRoutedAsync(notification, list.Tokens, providers, limiter, cancellationToken);
+
+            default:
+                return SendThroughAsync(_defaultRoute, notification, limiter, cancellationToken);
+        }
+    }
+
+    /// <summary>The route every entry resolves to, or null when they go to different providers or one is unknown.</summary>
+    private ProviderRoute? SingleRoute(IReadOnlyList<string?> providers)
+    {
+        ProviderRoute? only = null;
+        foreach (var provider in providers)
+        {
+            var route = FindRoute(provider);
+            if (route is null || (only is not null && !ReferenceEquals(route, only)))
+            {
+                return null;
+            }
+
+            only = route;
+        }
+
+        return only ?? _defaultRoute;
+    }
+
+    private ProviderRoute? FindRoute(string? name)
+    {
+        if (name is null)
+        {
+            return _defaultRoute;
+        }
+
+        foreach (var route in _routes)
+        {
+            if (string.Equals(route.Name, name, StringComparison.OrdinalIgnoreCase))
+            {
+                return route;
+            }
+        }
+
+        return null;
+    }
+
+    private async Task<PushSendResult> SendThroughAsync(
+        ProviderRoute route, PushNotification notification, SemaphoreSlim limiter, CancellationToken cancellationToken)
     {
         var started = _timeProvider.GetTimestamp();
         var targetKind = notification.Target.Kind;
-        using var activity = PushDiagnostics.StartSend("push.send", _provider.Name, targetKind);
+        using var activity = PushDiagnostics.StartSend("push.send", route.Name, targetKind);
 
-        var rejection = CheckCapability(notification.Target) ?? Validate(notification);
+        var rejection = CheckCapability(route, notification.Target) ?? Validate(notification) ?? ValidateFor(route, notification);
         if (rejection is not null)
         {
             Log.SendRejected(_logger, targetKind, rejection.Category);
             activity?.SetStatus(ActivityStatusCode.Error, rejection.Category.ToString());
-            return PushSendResult.Rejected(_provider.Name, rejection);
+            return PushSendResult.Rejected(route.Name, rejection);
         }
 
-        var plan = Plan(notification);
-        await RunBoundedAsync(
-            plan.Units.Count,
-            _options.MaxConcurrency,
-            (index, token) => SendUnitAsync(plan.Units[index], plan.Deliveries, limiter, token),
-            cancellationToken).ConfigureAwait(false);
+        var plan = Plan(route, notification);
+        await RunUnitsAsync(plan, limiter, cancellationToken).ConfigureAwait(false);
 
-        var result = PushSendResult.Create(_provider.Name, Array.ConvertAll(plan.Deliveries, delivery => delivery!));
+        var result = PushSendResult.Create(route.Name, Array.ConvertAll(plan.Deliveries, delivery => delivery!));
         var elapsed = _timeProvider.GetElapsedTime(started);
         Report(result, targetKind, elapsed, activity);
+        _diagnostics.RecordSend(route.Name, result, elapsed);
         return result;
     }
 
-    private PushError? CheckCapability(PushTarget target)
+    /// <summary>
+    /// Sends one notification whose recipients go to different providers, or name one that is not registered (ADR 0015).
+    /// Shared rules reject the whole notification; a provider's own rules or capabilities fail only its recipients.
+    /// </summary>
+    private async Task<PushSendResult> SendRoutedAsync(
+        PushNotification notification,
+        IReadOnlyList<string> tokens,
+        IReadOnlyList<string?> providers,
+        SemaphoreSlim limiter,
+        CancellationToken cancellationToken)
     {
-        var capabilities = _provider.Capabilities;
+        var started = _timeProvider.GetTimestamp();
+        var targetKind = notification.Target.Kind;
+        var routeOf = new ProviderRoute?[tokens.Count];
+        for (var index = 0; index < routeOf.Length; index++)
+        {
+            routeOf[index] = FindRoute(providers[index]);
+        }
+
+        var label = Label(routeOf);
+        using var activity = PushDiagnostics.StartSend("push.send", label, targetKind);
+
+        var rejection = Validate(notification);
+        if (rejection is not null)
+        {
+            Log.SendRejected(_logger, targetKind, rejection.Category);
+            activity?.SetStatus(ActivityStatusCode.Error, rejection.Category.ToString());
+            return PushSendResult.Rejected(label, rejection);
+        }
+
+        var plan = PlanRouted(notification, tokens, routeOf, out var slotRoutes);
+        await RunUnitsAsync(plan, limiter, cancellationToken).ConfigureAwait(false);
+
+        var deliveries = Array.ConvertAll(plan.Deliveries, delivery => delivery!);
+        var result = PushSendResult.Create(label, deliveries);
+        var elapsed = _timeProvider.GetElapsedTime(started);
+        Report(result, targetKind, elapsed, activity);
+
+        _diagnostics.RecordDuration(label, elapsed);
+        var byProvider = deliveries
+            .Select((delivery, slot) => (Delivery: delivery, Provider: slotRoutes[slot]?.Name ?? NoProvider))
+            .GroupBy(x => x.Provider, x => x.Delivery, StringComparer.Ordinal);
+        foreach (var group in byProvider)
+        {
+            _diagnostics.RecordDeliveries(group.Key, group);
+        }
+
+        return result;
+    }
+
+    /// <summary>The providers a routed send reaches, in order of first appearance; "none" when it reaches none.</summary>
+    private static string Label(ProviderRoute?[] routeOf)
+    {
+        var names = routeOf.OfType<ProviderRoute>().Select(x => x.Name).Distinct(StringComparer.Ordinal).ToList();
+        return names.Count == 0 ? NoProvider : string.Join(", ", names);
+    }
+
+    private static PushError? CheckCapability(ProviderRoute route, PushTarget target)
+    {
+        var capabilities = route.Provider.Capabilities;
         var supported = target switch
         {
             DeviceTarget or DeviceListTarget =>
@@ -127,9 +262,10 @@ internal sealed class PushNotificationService : IPushNotificationService
 
         return supported
             ? null
-            : new PushError(PushErrorCategory.NotSupported, $"The {_provider.Name} provider cannot send to a {target.Kind} target.");
+            : new PushError(PushErrorCategory.NotSupported, $"The {route.Name} provider cannot send to a {target.Kind} target.");
     }
 
+    /// <summary>The provider-neutral rules and the application's validators, which apply whichever provider sends.</summary>
     private PushError? Validate(PushNotification notification)
     {
         var error = NotificationValidator.Validate(notification, _options);
@@ -150,14 +286,27 @@ internal sealed class PushNotificationService : IPushNotificationService
         return null;
     }
 
+    /// <summary>The rules a provider package registered for its own limits.</summary>
+    private static PushError? ValidateFor(ProviderRoute route, PushNotification notification)
+    {
+        foreach (var validator in route.Validators)
+        {
+            var error = validator.Validate(notification);
+            if (error is not null)
+            {
+                return error;
+            }
+        }
+
+        return null;
+    }
+
     /// <summary>
     /// Works out the provider calls: one per device, topic or condition; for lists, distinct valid tokens split into
     /// chunks. Invalid tokens get their failed delivery here and are never sent.
     /// </summary>
-    private SendPlan Plan(PushNotification notification)
+    private SendPlan Plan(ProviderRoute route, PushNotification notification)
     {
-        var listsSupported = _provider.Capabilities.HasFlag(PushProviderCapabilities.DeviceLists);
-
         switch (notification.Target)
         {
             case DeviceTarget device:
@@ -170,27 +319,27 @@ internal sealed class PushNotificationService : IPushNotificationService
                         return new SendPlan(deliveries, []);
                     }
 
-                    var single = _provider.Capabilities.HasFlag(PushProviderCapabilities.Devices)
+                    var single = route.Provider.Capabilities.HasFlag(PushProviderCapabilities.Devices)
                         ? notification
                         : notification with { Target = PushTarget.Devices([device.Token]) };
-                    return new SendPlan(deliveries, [new SendUnit(single, [0], [device.Token])]);
+                    return new SendPlan(deliveries, [new SendUnit(route, single, [0], [device.Token])]);
                 }
 
             case DeviceListTarget list:
-                return PlanList(notification, list, listsSupported);
+                return PlanList(route, notification, list);
 
             case TopicTarget topic:
-                return new SendPlan(new PushDelivery?[1], [new SendUnit(notification, [0], [topic.Name])]);
+                return new SendPlan(new PushDelivery?[1], [new SendUnit(route, notification, [0], [topic.Name])]);
 
             case ConditionTarget condition:
-                return new SendPlan(new PushDelivery?[1], [new SendUnit(notification, [0], [condition.Expression])]);
+                return new SendPlan(new PushDelivery?[1], [new SendUnit(route, notification, [0], [condition.Expression])]);
 
             default:
                 throw new InvalidOperationException("Unknown target type.");
         }
     }
 
-    private SendPlan PlanList(PushNotification notification, DeviceListTarget list, bool listsSupported)
+    private SendPlan PlanList(ProviderRoute route, PushNotification notification, DeviceListTarget list)
     {
         var seen = new HashSet<string>(list.Tokens.Count, StringComparer.Ordinal);
         var deliveries = new List<PushDelivery?>(list.Tokens.Count);
@@ -216,31 +365,118 @@ internal sealed class PushNotificationService : IPushNotificationService
             deliveries.Add(null);
         }
 
-        var chunkSize = listsSupported ? Math.Clamp(Math.Min(_options.ChunkSize, _provider.MaxDevicesPerRequest), 1, int.MaxValue) : 1;
-        var units = new List<SendUnit>((validTokens.Count + chunkSize - 1) / chunkSize);
-        for (var start = 0; start < validTokens.Count; start += chunkSize)
-        {
-            var count = Math.Min(chunkSize, validTokens.Count - start);
-            var tokens = validTokens.GetRange(start, count).ToArray();
-            var slots = validSlots.GetRange(start, count).ToArray();
-            var target = listsSupported ? (PushTarget)PushTarget.Devices(tokens) : PushTarget.Device(tokens[0]);
-            units.Add(new SendUnit(notification with { Target = target }, slots, tokens));
-        }
-
+        var units = new List<SendUnit>();
+        AddChunks(units, route, notification, validSlots, validTokens);
         return new SendPlan(deliveries.ToArray(), units);
     }
+
+    /// <summary>
+    /// Plans a list whose tokens go to different providers. Deliveries keep the input order (a token listed twice for the
+    /// same provider appears once); each provider's tokens are checked against its capabilities and rules, then chunked
+    /// by its own maximum.
+    /// </summary>
+    private SendPlan PlanRouted(
+        PushNotification notification,
+        IReadOnlyList<string> tokens,
+        ProviderRoute?[] routeOf,
+        out ProviderRoute?[] slotRoutes)
+    {
+        var seen = new HashSet<(ProviderRoute Route, string Token)>();
+        var deliveries = new List<PushDelivery?>(tokens.Count);
+        var routes = new List<ProviderRoute?>(tokens.Count);
+        var groups = new List<RouteGroup>();
+
+        for (var index = 0; index < tokens.Count; index++)
+        {
+            var token = tokens[index];
+            var route = routeOf[index];
+            var tokenError = NotificationValidator.TokenRules.Check(token);
+            if (tokenError is not null || route is null)
+            {
+                deliveries.Add(PushDelivery.Failure(token ?? string.Empty, tokenError ?? _unknownProvider));
+                routes.Add(route);
+                continue;
+            }
+
+            if (!seen.Add((route, token)))
+            {
+                continue;
+            }
+
+            var group = groups.Find(x => ReferenceEquals(x.Route, route));
+            if (group is null)
+            {
+                group = new RouteGroup(route);
+                groups.Add(group);
+            }
+
+            group.Slots.Add(deliveries.Count);
+            group.Tokens.Add(token);
+            deliveries.Add(null);
+            routes.Add(route);
+        }
+
+        var planned = deliveries.ToArray();
+        var units = new List<SendUnit>();
+        foreach (var group in groups)
+        {
+            var groupNotification = notification with { Target = PushTarget.Devices(group.Tokens.ToArray()) };
+            var rejection = CheckCapability(group.Route, groupNotification.Target) ?? ValidateFor(group.Route, groupNotification);
+            if (rejection is not null)
+            {
+                Log.RecipientsRejected(_logger, group.Tokens.Count, group.Route.Name, rejection.Category);
+                for (var index = 0; index < group.Slots.Count; index++)
+                {
+                    planned[group.Slots[index]] = PushDelivery.Failure(group.Tokens[index], rejection);
+                }
+
+                continue;
+            }
+
+            AddChunks(units, group.Route, notification, group.Slots, group.Tokens);
+        }
+
+        slotRoutes = routes.ToArray();
+        return new SendPlan(planned, units);
+    }
+
+    /// <summary>Splits one provider's distinct valid tokens into provider calls of at most its chunk size.</summary>
+    private void AddChunks(
+        List<SendUnit> units, ProviderRoute route, PushNotification notification, List<int> slots, List<string> tokens)
+    {
+        var listsSupported = route.Provider.Capabilities.HasFlag(PushProviderCapabilities.DeviceLists);
+        var chunkSize = listsSupported
+            ? Math.Clamp(Math.Min(_options.ChunkSize, route.Provider.MaxDevicesPerRequest), 1, int.MaxValue)
+            : 1;
+        for (var start = 0; start < tokens.Count; start += chunkSize)
+        {
+            var count = Math.Min(chunkSize, tokens.Count - start);
+            var chunkTokens = tokens.GetRange(start, count).ToArray();
+            var chunkSlots = slots.GetRange(start, count).ToArray();
+            var target = listsSupported ? (PushTarget)PushTarget.Devices(chunkTokens) : PushTarget.Device(chunkTokens[0]);
+            units.Add(new SendUnit(route, notification with { Target = target }, chunkSlots, chunkTokens));
+        }
+    }
+
+    private Task RunUnitsAsync(SendPlan plan, SemaphoreSlim limiter, CancellationToken cancellationToken) =>
+        RunBoundedAsync(
+            plan.Units.Count,
+            _options.MaxConcurrency,
+            (index, token) => SendUnitAsync(plan.Units[index], plan.Deliveries, limiter, token),
+            cancellationToken);
 
     /// <summary>Sends one provider call's worth of recipients, retrying only those whose failure is temporary.</summary>
     private async Task SendUnitAsync(
         SendUnit unit, PushDelivery?[] deliveries, SemaphoreSlim limiter, CancellationToken cancellationToken)
     {
+        var route = unit.Route;
         var notification = unit.Notification;
         var slots = unit.Slots;
         var recipients = unit.Recipients;
 
         for (var retry = 0; ; retry++)
         {
-            var outcomes = await AttemptAsync(notification, recipients, limiter, cancellationToken).ConfigureAwait(false);
+            var outcomes = await AttemptAsync(route, notification, recipients, limiter, cancellationToken).ConfigureAwait(false);
 
             var retrySlots = new List<int>();
             var retryRecipients = new List<string>();
@@ -274,7 +510,7 @@ internal sealed class PushNotificationService : IPushNotificationService
 
             if (waitTooLong > 0)
             {
-                Log.RetryAfterTooLong(_logger, waitTooLong, _provider.Name, (long)longestRequestedWait.TotalMilliseconds);
+                Log.RetryAfterTooLong(_logger, waitTooLong, route.Name, (long)longestRequestedWait.TotalMilliseconds);
             }
 
             if (retrySlots.Count == 0 || retry >= _options.Retry.MaxRetries)
@@ -283,8 +519,8 @@ internal sealed class PushNotificationService : IPushNotificationService
             }
 
             var delay = requestedWait ?? Backoff(retry);
-            Log.RetryScheduled(_logger, retrySlots.Count, _provider.Name, retry + 1, _options.Retry.MaxRetries, (long)delay.TotalMilliseconds);
-            _diagnostics.RecordRetry(_provider.Name, retrySlots.Count);
+            Log.RetryScheduled(_logger, retrySlots.Count, route.Name, retry + 1, _options.Retry.MaxRetries, (long)delay.TotalMilliseconds);
+            _diagnostics.RecordRetry(route.Name, retrySlots.Count);
             if (delay > TimeSpan.Zero)
             {
                 await Task.Delay(delay, _timeProvider, cancellationToken).ConfigureAwait(false);
@@ -301,7 +537,7 @@ internal sealed class PushNotificationService : IPushNotificationService
 
     /// <summary>One provider call: waits for a concurrency slot, applies the per-attempt timeout, checks the answer.</summary>
     private async Task<IReadOnlyList<PushDelivery>> AttemptAsync(
-        PushNotification notification, string[] recipients, SemaphoreSlim limiter, CancellationToken cancellationToken)
+        ProviderRoute route, PushNotification notification, string[] recipients, SemaphoreSlim limiter, CancellationToken cancellationToken)
     {
         await limiter.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
@@ -312,11 +548,11 @@ internal sealed class PushNotificationService : IPushNotificationService
             IReadOnlyList<PushDelivery> outcomes;
             try
             {
-                outcomes = await _provider.SendAsync(notification, linked.Token).ConfigureAwait(false);
+                outcomes = await route.Provider.SendAsync(notification, linked.Token).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (timeout.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
             {
-                Log.AttemptTimedOut(_logger, _provider.Name, (long)_options.AttemptTimeout.TotalMilliseconds);
+                Log.AttemptTimedOut(_logger, route.Name, (long)_options.AttemptTimeout.TotalMilliseconds);
                 var timedOut = new PushError(PushErrorCategory.Timeout, "The provider did not answer in time. The message may still have been delivered.");
                 return Array.ConvertAll(recipients, recipient => PushDelivery.Failure(recipient, timedOut));
             }
@@ -324,7 +560,7 @@ internal sealed class PushNotificationService : IPushNotificationService
             if (outcomes is null || outcomes.Count != recipients.Length)
             {
                 throw new InvalidOperationException(
-                    $"The {_provider.Name} provider returned {outcomes?.Count ?? 0} results for {recipients.Length} recipients. " +
+                    $"The {route.Name} provider returned {outcomes?.Count ?? 0} results for {recipients.Length} recipients. " +
                     "A provider must return exactly one delivery per recipient.");
             }
 
@@ -354,6 +590,7 @@ internal sealed class PushNotificationService : IPushNotificationService
 #pragma warning restore CA5394
     }
 
+    /// <summary>Logs the outcome and tags the activity. The caller records metrics, per provider.</summary>
     private void Report(PushSendResult result, string targetKind, TimeSpan elapsed, Activity? activity)
     {
         var recipients = result.Deliveries.Count;
@@ -370,14 +607,13 @@ internal sealed class PushNotificationService : IPushNotificationService
                         .Where(x => !x.Succeeded)
                         .GroupBy(x => x.Error!.Category)
                         .Select(x => $"{x.Key}: {x.Count()}"));
-                Log.SendHadFailures(_logger, _provider.Name, targetKind, result.FailedCount, recipients, categories);
+                Log.SendHadFailures(_logger, result.Provider, targetKind, result.FailedCount, recipients, categories);
             }
         }
 
         Log.SendCompleted(
-            _logger, _provider.Name, targetKind, recipients, result.SucceededCount, result.FailedCount,
+            _logger, result.Provider, targetKind, recipients, result.SucceededCount, result.FailedCount,
             (long)elapsed.TotalMilliseconds);
-        _diagnostics.RecordSend(_provider.Name, result, elapsed);
     }
 
     /// <summary>
@@ -433,7 +669,27 @@ internal sealed class PushNotificationService : IPushNotificationService
         await Task.WhenAll(workers).ConfigureAwait(false);
     }
 
+    /// <summary>A registered provider and the validators that belong to it. Compared by reference.</summary>
+    private sealed class ProviderRoute(IPushNotificationProvider provider, IPushNotificationValidator[] validators)
+    {
+        public IPushNotificationProvider Provider { get; } = provider;
+
+        public IPushNotificationValidator[] Validators { get; } = validators;
+
+        public string Name => Provider.Name;
+    }
+
+    /// <summary>One provider's share of a routed list: where each token's delivery goes, and the token.</summary>
+    private sealed class RouteGroup(ProviderRoute route)
+    {
+        public ProviderRoute Route { get; } = route;
+
+        public List<int> Slots { get; } = [];
+
+        public List<string> Tokens { get; } = [];
+    }
+
     private sealed record SendPlan(PushDelivery?[] Deliveries, IReadOnlyList<SendUnit> Units);
 
-    private sealed record SendUnit(PushNotification Notification, int[] Slots, string[] Recipients);
+    private sealed record SendUnit(ProviderRoute Route, PushNotification Notification, int[] Slots, string[] Recipients);
 }

@@ -53,6 +53,6 @@ public static class WebPushCampaignsBuilderExtensions
         services.AddHttpClient(WebPushProviderOptions.HttpClientName).RemoveAllLoggers();
         return builder
             .AddProvider<WebPushProvider>()
-            .AddValidator<WebPushLimitsValidator>();
+            .AddProviderValidator<WebPushProvider, WebPushLimitsValidator>();
     }
 }

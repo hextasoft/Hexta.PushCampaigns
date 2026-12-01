@@ -37,4 +37,8 @@ internal static partial class Log
 
     [LoggerMessage(7, LogLevel.Debug, "Provider call to {Provider} timed out after {TimeoutMs} ms")]
     public static partial void AttemptTimedOut(ILogger logger, string provider, long timeoutMs);
+
+    [LoggerMessage(8, LogLevel.Debug,
+        "{Recipients} recipients for {Provider} rejected before sending: {Category}")]
+    public static partial void RecipientsRejected(ILogger logger, int recipients, string provider, PushErrorCategory category);
 }

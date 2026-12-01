@@ -4,17 +4,20 @@ Status: **designed in phase 1; core built in phase 2, the Firebase provider in p
 phase 4 (24 Nov 2026, [ADR 0010](adr/0010-resilience-review.md)); the campaigns engine
 (`Hexta.PushCampaigns.Campaigns`, in-memory store) in phase 5 (1 Dec 2026, [campaigns-design.md](campaigns-design.md),
 [ADR 0011](adr/0011-campaign-engine-in-the-package.md)); the Web Push provider in phase 6 (1 Dec 2026,
-[ADR 0012](adr/0012-web-push-provider.md)); the Entity Framework Core store, the endpoints, the SkiaSharp picture
-processor and the campaigns sample host in phase 7 (1 Dec 2026, [ADR 0014](adr/0014-phase-7-storage-endpoints-and-campaign-rules.md),
-[http-api.md](http-api.md)).** Next: the Angular and Flutter clients (phase 8), the HextaBook adapter (phase 9).
-The public API is specified in [api-design.md](api-design.md); decisions are recorded in [adr/](adr/).
+[ADR 0012](adr/0012-web-push-provider.md)); several providers in one container with each recipient routed to its
+provider (1 Dec 2026, [ADR 0015](adr/0015-several-providers-and-routing.md), section 3a); the Entity Framework Core
+store, the endpoints, the SkiaSharp picture processor and the campaigns sample host in phase 7 (1 Dec 2026,
+[ADR 0014](adr/0014-phase-7-storage-endpoints-and-campaign-rules.md), [http-api.md](http-api.md)); the Angular pages
+and the Flutter package in phase 8 (1 Dec 2026, [ADR 0013](adr/0013-flutter-client.md)).** Next: the HextaBook adapter
+(phase 9). The public API is specified in [api-design.md](api-design.md); decisions are recorded in [adr/](adr/).
 
 ## 1. What the library is
 
 Hexta.PushCampaigns sends push notifications from .NET applications. An application builds a `PushNotification`
 (content plus one target: a device, a list of devices, a topic or a condition), calls `IPushNotificationService`, and
 gets back a result with one entry per recipient. A provider package does the actual delivery; Firebase Cloud
-Messaging (FCM) is the first.
+Messaging (FCM) is the first. Several providers can be registered together (Firebase for phones, Web Push for
+browsers); each recipient names its provider and one send reaches all of them (section 3a).
 
 The core is a **delivery** library. Audiences, scheduling, quiet hours, frequency caps, device and preference
 storage and open tracking live in the optional `Hexta.PushCampaigns.Campaigns` package, driven by configuration, with
@@ -85,10 +88,12 @@ building all three on 24 Nov 2026 with SDK 11.0.100 and zero warnings.
 ```
 IPushNotificationService (PushNotificationService, internal)
   1. Argument checks ─────────────── null → ArgumentNullException (programming error)
-  2. Validation ──────────────────── built-in rules + every registered IPushNotificationValidator
-                                     (the Firebase package registers FCM's limits this way)
-                                     → InvalidRequest result, no provider call
-  3. Capability check ────────────── target not supported by the provider → NotSupported result
+  2. Routing ─────────────────────── each recipient to the provider it names, or the default provider
+                                     (one provider: always that one; several: section 3a)
+  3. Validation ──────────────────── built-in rules + the application's IPushNotificationValidators +
+                                     the provider's own validators (Firebase registers FCM's limits
+                                     with AddProviderValidator) → InvalidRequest result, no provider call
+     Capability check ────────────── target not supported by the provider → NotSupported result
   4. Planning ───────────────────── device lists: drop empty/duplicate tokens (reported per token),
                                      split into chunks of min(options.ChunkSize, provider.MaxDevicesPerRequest)
   5. Execution ──────────────────── chunks and batch items run with bounded concurrency
@@ -111,11 +116,41 @@ provider: in the current Firebase Admin SDK a "batch" (`SendEachAsync`) is one H
 requests. Multicast stays in the contract because other providers (and FCM's own `SendEachForMulticastAsync`)
 can take many devices in one call.
 
+## 3a. Several providers and recipient routing ([ADR 0015](adr/0015-several-providers-and-routing.md))
+
+A product's platform sender sends one campaign to phones (Firebase) and browsers (Web Push) at once. The product
+records the platform with each token, so the recipient carries the provider name; the core splits and merges.
+
+```
+PushTarget.RoutedDevices([ (t1, "Firebase"), (b1, "WebPush"), (t2, null), (x1, "Huawei") ])
+  │
+  ├─ shared rules (core + application validators) on the whole notification ── fail → Rejected, nothing sent
+  ├─ route: name → registered provider (ignoring case); null → DefaultProvider; unknown → that recipient fails
+  │         NotSupported ("not registered"), nothing sent to it
+  ├─ per provider: de-duplicate, capability check + that provider's validators on its share
+  │         fail → only its recipients fail; the other providers still send
+  ├─ chunk each share by min(ChunkSize, that provider's MaxDevicesPerRequest); all chunks share one
+  │         MaxConcurrency limit, one retry policy and the per-attempt timeout
+  └─ PushSendResult: deliveries in the input order; Provider = "Firebase, WebPush"
+```
+
+- **Registration.** `AddProvider<T>()` for each provider. With more than one, `PushCampaigns:DefaultProvider` is
+  required (topics, conditions, plain token lists and devices that name no provider go there). Start-up validation
+  then creates the providers to check their names: non-empty, distinct ignoring case, and one of them is the default.
+- **Single provider unchanged.** With one provider and no default, nothing is created at start-up and every send takes
+  the original path. A routed send whose recipients all resolve to one provider also takes that path, so results
+  (including a whole-notification `Rejected`) are the same as before.
+- **Provider-scoped validators.** `AddProviderValidator<TProvider, TValidator>()` runs a rule only for that
+  provider's recipients, so Web Push's "https links only" can't reject an app link meant for phones, and FCM's
+  payload estimate isn't applied to browsers. `AddValidator<T>()` still runs for every send (application rules).
+- **Providers stay unaware of each other.** A provider receives only its own tokens as a plain `DeviceTarget` or
+  `DeviceListTarget`.
+
 ## 4. Lifetimes and ownership
 
 | Service | Lifetime | Why |
 |---|---|---|
-| `IPushNotificationService` → `PushNotificationService` | Singleton | Stateless; holds only the provider, validators, options, logger and `TimeProvider`. No request data kept between calls |
+| `IPushNotificationService` → `PushNotificationService` | Singleton | Stateless; holds only the providers (with their own validators), the shared validators, options, logger and `TimeProvider`. No request data kept between calls |
 | `IPushNotificationProvider` → `FirebasePushProvider` | Singleton | Holds the one Firebase client for the configuration; creating it per request would re-read credentials and leak HTTP clients |
 | `FirebaseClientHolder` (internal) | Singleton, `IDisposable` | Owns the `FirebaseApp` it creates; the container disposes it at shutdown |
 | `IPushNotificationValidator` implementations | Singleton (`TryAddEnumerable`) | Pure functions of the notification |
@@ -133,8 +168,10 @@ Ownership rules:
   app under a name that is unique per container ([ADR 0006](adr/0006-firebase-client-lifecycle.md)), so two hosts in
   one process (integration tests, `WebApplicationFactory`) never collide, and it never touches
   `FirebaseApp.DefaultInstance`.
-- Registrations use `TryAdd*`, so calling `AddPushCampaigns()` twice is harmless. Registering a second provider throws
-  at start-up with a clear message: v1 supports exactly one provider per container (decision 3 in section 13).
+- Registrations use `TryAdd*`, so calling `AddPushCampaigns()` twice is harmless. Registering a second, different
+  provider without `PushCampaigns:DefaultProvider` fails at start-up with a clear message; with it, both are used and
+  each recipient is routed to its provider (section 3a). Each provider type is registered once, so several Firebase
+  projects in one container are still not supported (decision 3 in section 13).
 - `IOptions` (not `IOptionsMonitor`): credentials are read once. Rotating a service-account key needs an application
   restart; Application Default Credentials and workload identity rotate on their own.
 
@@ -163,7 +200,9 @@ Expected outcomes are results; programming and configuration errors are exceptio
 |---|---|
 | `null` argument | `ArgumentNullException` |
 | Invalid options (missing credentials, bad numbers) | `OptionsValidationException` at start-up (`ValidateOnStart`) |
-| No provider registered, or two providers | `OptionsValidationException` at start-up (the core options validator counts registered providers) |
+| No provider registered; two providers without `DefaultProvider`; clashing or empty provider names; a `DefaultProvider` no provider has | `OptionsValidationException` at start-up (the core options validator checks the registered providers) |
+| A recipient names a provider that is not registered | That recipient's result, category `NotSupported`; others still sent (ADR 0015) |
+| A provider's own rule or capability fails in a send split across providers | That provider's recipients fail with the rule's category; the other providers still send (ADR 0015) |
 | Notification fails validation (too long, bad topic, reserved data key, payload too big) | Result, category `InvalidRequest` |
 | Target type the provider cannot send to | Result, category `NotSupported` |
 | One token empty/duplicate/malformed inside a list | That recipient's result, category `InvalidToken`; others still sent |
@@ -308,7 +347,8 @@ Two layers, both before any provider call:
    control characters; device lists are within `MaxDevicesPerSend` and are de-duplicated (duplicates reported, not
    sent twice); topic names are not empty; data keys are not empty; data values are not null; `TimeToLive` is not
    negative; `ImageUrl` and `Link` are absolute `https` URIs; a notification has a title or body, or data, or is explicitly data-only.
-2. **Provider rules** via `IPushNotificationValidator`. The Firebase package registers one for FCM's limits:
+2. **Provider rules** via `IPushNotificationValidator`, registered with `AddProviderValidator<TProvider, TValidator>()`
+   so they apply only to that provider's recipients (ADR 0015). The Firebase package registers one for FCM's limits:
    payload at most 4,096 bytes (2,048 for topic sends, per the FCM error-code page), reserved data keys (`from`,
    `message_type`, keys starting with `google.` or `gcm.`), topic name pattern `^[a-zA-Z0-9-_.~%]+$` (the SDK's own
    check), TTL at most 4 weeks, condition syntax not empty.
@@ -320,7 +360,11 @@ dependency to every consumer.
 ## 9. Provider extension points
 
 - A new provider implements `IPushNotificationProvider` (one method, three properties) and adds a
-  `PushCampaignsBuilder` extension method that calls `builder.AddProvider<TProvider>()`. Nothing in the core changes.
+  `PushCampaignsBuilder` extension method that calls `builder.AddProvider<TProvider>()` and registers its limits with
+  `builder.AddProviderValidator<TProvider, TValidator>()`. Nothing in the core changes.
+- `Name` is the routing key when several providers are registered: non-empty, unique ignoring case, and stable,
+  because products store it with tokens. A provider must not read `IOptions<PushCampaignsOptions>.Value` in its
+  constructor, since start-up validation may create it to read its name (ADR 0015).
 - Capabilities are declared, not discovered by failure: `PushProviderCapabilities` (flags: `Devices`, `DeviceLists`,
   `Topics`, `Conditions`) and `MaxDevicesPerRequest`. The core returns `NotSupported` for a target the provider can't
   send to; it never silently drops.
@@ -351,6 +395,9 @@ dependency to every consumer.
 - Metrics: one `Meter` named `Hexta.PushCampaigns`: counter `hexta.push.deliveries` (tags: provider, outcome,
   error category), counter `hexta.push.retries`, histogram `hexta.push.send.duration` (seconds). Created through
   `IMeterFactory` when the container has one (so meters are disposed with the container), otherwise not recorded.
+- A send split across providers (section 3a) logs and traces with the joined name ("Firebase, WebPush"); the
+  deliveries counter is tagged with each real provider, and recipients naming an unregistered provider are counted
+  under `none`. Provider names come from configuration and code, never from tokens.
 - Both live in the base class library, so OpenTelemetry stays optional: consumers add
   `.AddSource("Hexta.PushCampaigns")` / `.AddMeter("Hexta.PushCampaigns")`.
 
@@ -442,6 +489,16 @@ Decided in phase 6, the Web Push provider ([ADR 0012](adr/0012-web-push-provider
 | 22 | Web Push 403 | **Not registered** (subscription removed), like FCM `SenderIdMismatch`; kept as `AuthenticationFailed` with one warning when every recipient of a call (2 or more) is refused with 401/403 or the answer names the JWT, so wrong server keys can't wipe the subscriptions |
 | 23 | Web Push 429 without Retry-After | **60 seconds**, as for Firebase |
 | 24 | Web Push concurrency | **10** requests at once per provider call (20 in flight with the core defaults) |
+
+Phones and browsers in one send ([ADR 0015](adr/0015-several-providers-and-routing.md), section 3a, 1 Dec 2026).
+Decision 3 (one Firebase project per container) still holds; the one-provider rule is relaxed:
+
+| # | Question | Decision |
+|---|---|---|
+| 25 | Several providers in one container | **Allowed** when `DefaultProvider` is set; each recipient names its provider (`DeviceToken`, `PushTarget.RoutedDevices`, `PushTarget.Device(token, provider)`) |
+| 26 | Recipient naming an unregistered provider | **That recipient fails**, `NotSupported`, not retryable, token kept; the rest are sent. Owner to confirm the category (ADR 0015, question 1) |
+| 27 | Provider limits in a mixed send | **Scoped to the provider** (`AddProviderValidator`); they fail only that provider's recipients. Firebase and Web Push both register theirs this way |
+| 28 | Campaigns reaching browsers | **Approved by the owner, built 1 Dec 2026**: `Campaigns:Providers` maps each `PushDeviceKind` to a provider name (for example `"Browser": "WebPush"`); kinds not listed go to the default provider |
 
 ## 14. Sources (checked 24 Nov 2026)
 

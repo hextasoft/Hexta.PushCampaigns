@@ -127,10 +127,13 @@ about 60 lines, and RFC 8291 Appendix A gives a full test vector.
 - We own the cryptography code. It is small, uses only BCL primitives, and is pinned by the RFC test vector; a mistake
   in it would show as every browser rejecting the message, not as a silent weakness.
 - A product that stores subscriptions as three columns converts them with `WebPushSubscription.ToToken()`.
-- **One provider per container** (architecture.md decision 3) still holds, so one host can't send through Firebase and
-  Web Push at the same time. The campaign engine (platform sender: Android, iOS and browser) will need either two
-  service instances or a small core addition (route a target to a provider by token kind). That is a core change and is
-  left as an open question for the campaigns phases, not made here.
+- **One provider per container** (architecture.md decision 3) held when this was written, so one host couldn't send
+  through Firebase and Web Push at the same time. *Superseded on 1 Dec 2026 by
+  [ADR 0015](0015-several-providers-and-routing.md):* several providers may be registered when
+  `PushCampaigns:DefaultProvider` is set, each recipient names its provider, and `AddWebPush` registers its limits with
+  `AddProviderValidator<WebPushProvider, WebPushLimitsValidator>()` so its https-only link rule applies to browser
+  recipients only. The campaigns engine maps each device kind to a provider (`Campaigns:Providers`, for example
+  `"Browser": "WebPush"`), so one campaign reaches phones and browsers.
 - Angular's service worker needs no custom code; other service workers read `event.data.json().notification`.
 
 ## Alternatives considered

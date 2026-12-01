@@ -74,6 +74,6 @@ public static class FirebasePushCampaignsBuilderExtensions
         services.TryAddSingleton<IFirebaseMessagingClient, FirebaseMessagingClient>();
         return builder
             .AddProvider<FirebasePushProvider>()
-            .AddValidator<FirebaseLimitsValidator>();
+            .AddProviderValidator<FirebasePushProvider, FirebaseLimitsValidator>();
     }
 }

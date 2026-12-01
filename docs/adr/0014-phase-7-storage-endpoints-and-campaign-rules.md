@@ -101,4 +101,4 @@ clients and of ZippDrive's own push code added requirements. ADRs 0012 and 0013 
 - `Endpoints:OpenTokenKey` is now required configuration.
 - Left for later phases: the in-app inbox (a stored copy per person behind a switch, `GET /inbox`), an audited
   "send outside quiet hours" option for urgent notices, deleting pictures no campaign uses, per-recipient report
-  aggregation in SQL for very large campaigns, and the Web Push provider in the sample (phase 6 branch).
+  aggregation in SQL for very large campaigns, and the Web Push provider in the sample (done on merge, 1 Dec 2026).
