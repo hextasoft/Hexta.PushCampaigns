@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFrameworks>$(LibraryTargetFrameworks)</TargetFrameworks>
+    <RootNamespace>Hexta.PushCampaigns.EntityFrameworkCore</RootNamespace>
+    <IsPackable>true</IsPackable>
+    <PackageTags>$(PackageTags);entity-framework-core;efcore</PackageTags>
+    <Description>Keeps Hexta.PushCampaigns campaigns, devices, preferences, results and opens in the application's own database through its own Entity Framework Core DbContext: call modelBuilder.ApplyPushCampaigns() and add migrations in the application.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Hexta.PushCampaigns.Campaigns\Hexta.PushCampaigns.Campaigns.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Relational" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Hexta.PushCampaigns.EntityFrameworkCore.Tests" />
+  </ItemGroup>
+
+</Project>

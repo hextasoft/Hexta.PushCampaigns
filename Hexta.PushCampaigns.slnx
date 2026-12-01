@@ -3,9 +3,11 @@
     <Project Path="src/Hexta.PushCampaigns/Hexta.PushCampaigns.csproj" />
     <Project Path="src/Hexta.PushCampaigns.Firebase/Hexta.PushCampaigns.Firebase.csproj" />
     <Project Path="src/Hexta.PushCampaigns.Campaigns/Hexta.PushCampaigns.Campaigns.csproj" />
+    <Project Path="src/Hexta.PushCampaigns.EntityFrameworkCore/Hexta.PushCampaigns.EntityFrameworkCore.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Hexta.PushCampaigns.Tests/Hexta.PushCampaigns.Tests.csproj" />
+    <Project Path="tests/Hexta.PushCampaigns.EntityFrameworkCore.Tests/Hexta.PushCampaigns.EntityFrameworkCore.Tests.csproj" />
     <Project Path="tests/Hexta.PushCampaigns.Firebase.Tests/Hexta.PushCampaigns.Firebase.Tests.csproj" />
     <Project Path="tests/Hexta.PushCampaigns.Campaigns.Tests/Hexta.PushCampaigns.Campaigns.Tests.csproj" />
   </Folder>
