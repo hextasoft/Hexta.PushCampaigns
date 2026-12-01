@@ -1,6 +1,7 @@
 # Public API design
 
-Status: **implemented: core in phase 2, Firebase package (end of section 6) in phase 3, 24 Nov 2026.** This is the
+Status: **implemented: core in phase 2, Firebase package (end of section 6) in phase 3, 24 Nov 2026; several
+providers with per-recipient routing ([ADR 0014](adr/0014-several-providers-and-routing.md)), 1 Dec 2026.** This is the
 complete public surface for v1. Nothing outside this document is public. Signatures match the code; XML documentation
 is summarised in comments. Differences from the phase 1 proposal are listed in section 9.
 
@@ -18,6 +19,7 @@ overloads, no public mutable fields.
 | `PushNotification` | sealed record | The message: content, target, options |
 | `PushTarget` | abstract record (closed) | Base of the target types; makes "exactly one target" a type rule |
 | `DeviceTarget`, `DeviceListTarget`, `TopicTarget`, `ConditionTarget` | sealed records | One type per kind of target, so invalid combinations can't be built |
+| `DeviceToken` | sealed record | A token with the name of the provider that issued it, so one send can reach phones and browsers ([ADR 0014](adr/0014-several-providers-and-routing.md)) |
 | `PushPriority` | enum | Delivery priority without provider-specific strings |
 | `AndroidPushOptions`, `ApplePushOptions`, `WebPushOptions` | sealed records | Platform settings kept out of the core fields |
 | `PushSendResult` | sealed class | Result of one notification: per-recipient outcomes |
@@ -39,14 +41,15 @@ overloads, no public mutable fields.
 | `FirebasePushOptions` | sealed class | Credentials and FCM settings, bound from configuration |
 | `FirebasePushCampaignsBuilderExtensions` | static class | `.AddFirebase(...)` (namespace `Microsoft.Extensions.DependencyInjection`) |
 
-23 public types in the core, 2 in the Firebase package. Everything else (`PushNotificationService`, the retry runner,
-the chunk planner, validators, `FirebasePushProvider`, the Firebase client holder, mappers, log messages) is
-`internal sealed`.
+24 public types in the core, 2 in the Firebase package. Everything else (`PushNotificationService`, the retry runner,
+the chunk planner and recipient routing, validators, `FirebasePushProvider`, the Firebase client holder, mappers, log
+messages) is `internal sealed`.
 
 Considered and left out:
 
-- **A provider resolver / named providers**: only one provider per container in v1 (architecture.md,
-  decision 3).
+- **A provider resolver interface**: several providers are supported since ADR 0014, but routing is by the provider
+  name on each recipient plus `PushCampaignsOptions.DefaultProvider`, not by a pluggable resolver or by guessing from
+  the token's shape (open question 3 in that ADR).
 - **A `Result<T>` / `OneOf` type**: a specific result class per operation is clearer and needs no library.
 - **`ValueTask`**: no measured benefit; every send does network I/O.
 - **A separate `SendToDevicesAsync`, `SendToTopicAsync`…**: the target is part of the notification, so one
@@ -191,7 +194,9 @@ public abstract record PushTarget
     private protected PushTarget();
 
     public static DeviceTarget Device(string token);
+    public static DeviceTarget Device(string token, string? provider);                 // ADR 0014
     public static DeviceListTarget Devices(IEnumerable<string> tokens);
+    public static DeviceListTarget RoutedDevices(IEnumerable<DeviceToken> devices);    // ADR 0014
     public static TopicTarget Topic(string name);
     public static ConditionTarget Condition(string expression);
 }
@@ -199,7 +204,10 @@ public abstract record PushTarget
 /// <summary>One device, by its provider registration token.</summary>
 public sealed record DeviceTarget : PushTarget
 {
+    public DeviceTarget(string token);
+    public DeviceTarget(string token, string? provider);
     public string Token { get; }
+    public string? Provider { get; }    // provider name, matched ignoring case; null = the default provider
     public override string ToString(); // "Device" — never the token
 }
 
@@ -207,7 +215,17 @@ public sealed record DeviceTarget : PushTarget
 public sealed record DeviceListTarget : PushTarget
 {
     public IReadOnlyList<string> Tokens { get; }
+    public IReadOnlyList<string?>? Providers { get; } // from RoutedDevices: one name per token (null = default); else null
     public override string ToString(); // "Devices (count: 1200)"
+}
+
+/// <summary>A device token and the provider that issued it ("Firebase" for phones, "WebPush" for browsers).</summary>
+public sealed record DeviceToken
+{
+    public DeviceToken(string token, string? provider);
+    public string Token { get; }
+    public string? Provider { get; }    // null = the default provider
+    public override string ToString(); // "DeviceToken (WebPush)" — never the token
 }
 
 /// <summary>Every device subscribed to a topic (where the provider supports topics).</summary>
@@ -230,6 +248,31 @@ Why a closed record hierarchy (alternatives in [ADR 0005](adr/0005-target-modell
 with `switch` pattern matching in providers, and adding `InstallationTarget` later is not a breaking change for
 callers. Constructors throw `ArgumentNullException` for null; empty or malformed values are left to validation, so
 they come back as results (they usually come from stored data).
+
+#### Several providers: routing each recipient ([ADR 0014](adr/0014-several-providers-and-routing.md))
+
+When more than one provider is registered (Firebase for phones and Web Push for browsers), each device names the
+provider that issued its token; devices that name none, plain token lists, topics and conditions go to
+`PushCampaignsOptions.DefaultProvider`. With a single provider none of this is needed and nothing changes.
+
+```csharp
+// Stored rows: (Token, Platform) with Platform "android", "ios" or "web"; DefaultProvider = "Firebase".
+var devices = rows.Select(x => new DeviceToken(x.Token, x.Platform == "web" ? "WebPush" : null));
+var result = await push.SendAsync(
+    new PushNotification(PushTarget.RoutedDevices(devices)) { Title = "Diwali offer", Body = "20% off today" },
+    cancellationToken);
+
+// result.Provider == "Firebase, WebPush"; result.Deliveries are in the order of rows (one per distinct token per provider).
+```
+
+- When every recipient resolves to the same provider, the send is exactly a single-provider send.
+- Otherwise the shared rules (core checks, application validators) run on the whole notification; a failure rejects
+  it as usual. Each provider's own capabilities and validators run on its share; a failure there fails only that
+  provider's recipients, and the others are still sent. Each share is chunked by its provider's own maximum.
+- A device naming a provider that is not registered gets a failed delivery, category `NotSupported`, not retryable,
+  `ShouldRemoveToken` false; the message lists the registered providers and never repeats the token.
+- `RoutedDevices` and `Device(token, provider)` are new names rather than overloads of `Devices` / `ToDevices`, so
+  existing calls (including `ToDevices(null!)`) stay unambiguous.
 
 ### Platform options
 
@@ -459,8 +502,9 @@ public enum PushProviderCapabilities
 }
 
 /// <summary>
-/// An extra validation rule, run before every send. Providers register their limits this way;
-/// applications can add their own. Registered as a singleton; must be thread-safe and fast (no I/O).
+/// An extra validation rule, run before every send. Providers register their limits this way (scoped to themselves
+/// with AddProviderValidator); applications add their own with AddValidator. Registered as a singleton; must be
+/// thread-safe and fast (no I/O).
 /// </summary>
 public interface IPushNotificationValidator
 {
@@ -475,6 +519,12 @@ default interface method without breaking existing providers.
 
 Why `Task<IReadOnlyList<PushDelivery>>` and not `PushSendResult`: the service builds the result (counts, provider
 name, merging retried attempts); the provider only reports per-recipient outcomes.
+
+`Name` is also the routing key when several providers are registered (ADR 0014): it must be non-empty and different
+from every other provider's name, ignoring case, and it should stay stable because products store it with tokens
+("Firebase", "WebPush"). A provider still receives only its own tokens, as a plain `DeviceTarget` or
+`DeviceListTarget`. Because routing creates providers during start-up validation, a provider must not read
+`IOptions<PushCampaignsOptions>.Value` in its constructor.
 
 ## 6. Dependency injection and options
 
@@ -505,13 +555,22 @@ public sealed class PushCampaignsBuilder
     public IServiceCollection Services { get; }
 
     /// <summary>
-    /// Registers the provider (singleton). For provider packages. Only one provider may be registered;
-    /// a second one fails at start-up (options validation, OptionsValidationException).
+    /// Registers the provider (singleton). For provider packages. Registering the same provider again does nothing.
+    /// Several different providers need PushCampaignsOptions.DefaultProvider; without it start-up fails
+    /// (options validation, OptionsValidationException). ADR 0014.
     /// </summary>
     public PushCampaignsBuilder AddProvider<TProvider>() where TProvider : class, IPushNotificationProvider;
 
-    /// <summary>Adds a validation rule (singleton). Adding the same type twice registers it once.</summary>
+    /// <summary>Adds a validation rule run for every send (singleton). Adding the same type twice registers it once.</summary>
     public PushCampaignsBuilder AddValidator<TValidator>() where TValidator : class, IPushNotificationValidator;
+
+    /// <summary>
+    /// Adds a validation rule run only for recipients sent through TProvider (singleton). For provider packages, so
+    /// one provider's limits don't reject another provider's recipients. With one provider it acts like AddValidator.
+    /// </summary>
+    public PushCampaignsBuilder AddProviderValidator<TProvider, TValidator>()
+        where TProvider : class, IPushNotificationProvider
+        where TValidator : class, IPushNotificationValidator;
 }
 
 /// <summary>Core options. Validated at start-up.</summary>
@@ -536,6 +595,12 @@ public sealed class PushCampaignsOptions
     public TimeSpan AttemptTimeout { get; set; } = TimeSpan.FromSeconds(120);
 
     public PushRetryOptions Retry { get; set; } = new();
+
+    /// <summary>
+    /// The provider (by name, ignoring case) for topics, conditions and devices that name no provider. Required with
+    /// several providers; optional with one, where it must name that provider. Default null. ADR 0014.
+    /// </summary>
+    public string? DefaultProvider { get; set; }
 }
 
 /// <summary>Retry options for transient failures. See docs/adr/0004-resilience.md.</summary>
@@ -556,8 +621,9 @@ public sealed class PushRetryOptions
 ```
 
 What `AddPushCampaigns` registers (all `TryAdd*`): `IPushNotificationService` (singleton), the built-in validator,
-`TimeProvider.System` (if none), options with `ValidateOnStart()`, and a start-up check that exactly one
-`IPushNotificationProvider` is registered.
+`TimeProvider.System` (if none), options with `ValidateOnStart()`, and a start-up check of the providers: at least
+one; with several, `DefaultProvider` set; and, when routing is in use (several providers or `DefaultProvider` set),
+non-empty distinct names and a `DefaultProvider` that matches one of them (ADR 0014).
 
 Options validation uses a hand-written `IValidateOptions<T>` (no DataAnnotations: it needs reflection and trimming
 annotations, and the rules include cross-field checks).
@@ -616,8 +682,8 @@ public static class FirebasePushCampaignsBuilderExtensions
 }
 ```
 
-`AddFirebase` registers the provider (`AddProvider<FirebasePushProvider>()`), the FCM validator
-(`AddValidator<FirebaseLimitsValidator>()`), the internal client holder, and `FirebasePushOptions` with
+`AddFirebase` registers the provider (`AddProvider<FirebasePushProvider>()`), the FCM validator for Firebase
+recipients only (`AddProviderValidator<FirebasePushProvider, FirebaseLimitsValidator>()`, ADR 0014), the internal client holder, and `FirebasePushOptions` with
 `ValidateOnStart()`. Options validation checks exactly one credential source (none needed when an app is passed in),
 that `CredentialFile` exists, and that `CredentialJson` parses as a service-account key — without putting any of
 it in the error message.
@@ -644,6 +710,24 @@ Environment variables (the key comes from the deployment's secret store):
 ```bash
 PushCampaigns__Firebase__ProjectId=my-project-id
 PushCampaigns__Firebase__CredentialJson=<base64 of the service-account key, injected by the secret store>
+```
+
+Phones and browsers from one host (ADR 0014; the Web Push package is on its own branch until merged):
+
+```json
+{
+  "PushCampaigns": {
+    "DefaultProvider": "Firebase",
+    "Firebase": { "ProjectId": "my-project-id", "UseApplicationDefaultCredentials": true },
+    "WebPush": { "Subject": "mailto:support@example.com" }
+  }
+}
+```
+
+```csharp
+builder.Services.AddPushCampaigns(configuration.GetSection("PushCampaigns"))
+    .AddFirebase(configuration.GetSection("PushCampaigns:Firebase"))
+    .AddWebPush(configuration.GetSection("PushCampaigns:WebPush"));   // VAPID keys from the secret store
 ```
 
 Code:
@@ -839,7 +923,7 @@ All 23 core types shipped as proposed, with these changes:
   a list as one call per device. Both are covered by tests.
 - **Provider count check** is part of the options validator: no provider, or two different providers, fail at
   start-up (`ValidateOnStart`) and also on first use when there is no host. Registering the same provider twice is
-  harmless.
+  harmless. *Since ADR 0014 (1 Dec 2026), two different providers are allowed when `DefaultProvider` is set.*
 - **Metrics** are recorded only when the container has an `IMeterFactory` (for example after `services.AddMetrics()`
   or in any ASP.NET Core / generic host app); tracing works whenever a listener is attached.
 
