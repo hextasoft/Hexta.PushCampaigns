@@ -2,6 +2,7 @@
   <Folder Name="/src/">
     <Project Path="src/Hexta.PushCampaigns/Hexta.PushCampaigns.csproj" />
     <Project Path="src/Hexta.PushCampaigns.Firebase/Hexta.PushCampaigns.Firebase.csproj" />
+    <Project Path="src/Hexta.PushCampaigns.WebPush/Hexta.PushCampaigns.WebPush.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Hexta.PushCampaigns.Tests/Hexta.PushCampaigns.Tests.csproj" />
