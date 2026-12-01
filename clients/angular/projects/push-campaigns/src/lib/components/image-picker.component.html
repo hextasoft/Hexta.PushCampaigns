@@ -62,37 +62,26 @@
         </span>
         <button type="button" class="hpc-btn hpc-btn--sm" [disabled]="uploading() !== null" (click)="cancelCrop()">{{ settings.labels.cancel }}</button>
       </div>
-      <div class="cropper-host">
-        <image-cropper
-          [imageFile]="cropFile()!"
-          [maintainAspectRatio]="true"
+      @if (cropSource(); as source) {
+        <hpc-cropper
+          [file]="cropFile()!"
+          [size]="source"
           [aspectRatio]="rules().aspectRatio"
-          [resizeToWidth]="rules().targetWidth"
-          [onlyScaleDown]="false"
-          [alignImage]="'center'"
-          [autoCrop]="true"
-          [allowMoveImage]="true"
-          [resetCropOnAspectRatioChange]="true"
-          [imageQuality]="92"
-          [cropperFrameAriaLabel]="settings.labels.cropFrame"
-          [imageAltText]="settings.labels.imageAlt"
-          format="jpeg"
-          output="blob"
-          (imageCropped)="onCropped($event)"
-          (loadImageFailed)="onCropFailed()"
+          [description]="id + '-crop-help'"
+          (areaChange)="cropArea.set($event)"
         />
-      </div>
-      <p class="hpc-hint">{{ settings.text('cropHelp', { width: rules().targetWidth, height: rules().targetHeight }) }}</p>
+      }
+      <p class="hpc-hint" [id]="id + '-crop-help'">{{ settings.text('cropHelp', { width: rules().targetWidth, height: rules().targetHeight }) }}</p>
       @if (cropError()) {
         <p class="hpc-error" role="alert">{{ cropError() }}</p>
-      } @else if (croppedBlob()) {
+      } @else {
         <p class="hpc-hint" role="status">{{ settings.text('cropReady', { width: rules().targetWidth, height: rules().targetHeight }) }}</p>
       }
       <div class="row">
         <button
           type="button"
           class="hpc-btn hpc-btn--primary hpc-btn--sm"
-          [disabled]="!croppedBlob() || !!cropError() || uploading() !== null"
+          [disabled]="!cropArea() || uploading() !== null"
           (click)="uploadCropped()"
         >
           {{ uploading() ? settings.labels.imageUploading : settings.labels.cropUpload }}

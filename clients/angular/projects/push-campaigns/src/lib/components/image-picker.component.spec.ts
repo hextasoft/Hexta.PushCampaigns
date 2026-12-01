@@ -1,15 +1,15 @@
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { cropToTarget, type CropArea, type NotificationImageRules } from '@hexta/push-campaigns-core';
 import { providePushCampaigns } from '../options';
 import { ImagePickerComponent, PushImageTheme } from './image-picker.component';
 
 type Testable = {
   measure: (file: Blob) => Promise<{ width: number; height: number }>;
   render: (source: Blob, rules: unknown) => Promise<Blob | null>;
+  crop: (source: Blob, area: CropArea, rules: NotificationImageRules) => Promise<Blob | null>;
   cropTheme: () => PushImageTheme | null;
-  onCropped(event: { blob: Blob; width: number; height: number }): void;
-  uploadCropped(): Promise<void>;
 };
 
 describe('ImagePickerComponent (ported from ZippDrive)', () => {
@@ -21,6 +21,8 @@ describe('ImagePickerComponent (ported from ZippDrive)', () => {
   let lightKeys: (string | null)[];
   let size: { width: number; height: number };
   let rendered: Blob[];
+  let crops: { area: CropArea; rules: NotificationImageRules }[];
+  let cropResult: () => Promise<Blob | null>;
 
   async function settle(): Promise<void> {
     for (let round = 0; round < 3; round++) {
@@ -31,8 +33,16 @@ describe('ImagePickerComponent (ported from ZippDrive)', () => {
 
   const root = () => fixture.nativeElement as HTMLElement;
   const file = (type: string, bytes = 1000) => new File([new Uint8Array(bytes)], 'offer.' + type.split('/')[1], { type });
+  const buttonNamed = (label: string) =>
+    [...root().querySelectorAll('button')].find((button) => button.textContent?.trim() === label) as HTMLButtonElement;
+  const frame = () => root().querySelector('[role="group"][aria-label="Crop area. Use the arrow keys to move it."]') as HTMLElement;
 
   beforeEach(() => {
+    // jsdom has no object URLs; the cropper shows the picture through one.
+    if (!URL.createObjectURL) {
+      URL.createObjectURL = () => 'blob:test';
+      URL.revokeObjectURL = () => {};
+    }
     TestBed.configureTestingModule({
       providers: [provideHttpClient(), provideHttpClientTesting(), providePushCampaigns({ apiBaseUrl: '/api/push', sender: 'platform' })],
     });
@@ -43,6 +53,7 @@ describe('ImagePickerComponent (ported from ZippDrive)', () => {
     light = [];
     dark = [];
     rendered = [];
+    crops = [];
     picker.imageUrlChange.subscribe((url) => light.push(url));
     picker.imageUrlDarkChange.subscribe((url) => dark.push(url));
     lightKeys = [];
@@ -52,6 +63,11 @@ describe('ImagePickerComponent (ported from ZippDrive)', () => {
     picker.render = async (source) => {
       rendered.push(source);
       return new Blob([new Uint8Array(500)], { type: 'image/jpeg' });
+    };
+    cropResult = async () => new Blob([new Uint8Array(800)], { type: 'image/jpeg' });
+    picker.crop = async (_source, area, rules) => {
+      crops.push({ area, rules });
+      return cropResult();
     };
   });
 
@@ -94,7 +110,7 @@ describe('ImagePickerComponent (ported from ZippDrive)', () => {
     expect(light).toEqual([]);
   });
 
-  it('opens the cropper for other shapes, and uploads the 1024 × 512 crop', async () => {
+  it('opens the built-in cropper for other shapes, and uploads the 1024 × 512 crop of the frame', async () => {
     size = { width: 1000, height: 1000 };
     await picker.choose('light', file('image/webp'));
     await settle();
@@ -102,33 +118,108 @@ describe('ImagePickerComponent (ported from ZippDrive)', () => {
     expect(picker.cropTheme()).toBe('light');
     expect(root().querySelector('[data-testid="cropper"]')?.textContent).toContain('Crop the Light mode picture to 1024 × 512 (2:1)');
     expect(root().textContent).toContain('Original 1000 × 1000');
+    expect(root().querySelector<HTMLButtonElement>('button[aria-label="Choose Light mode picture"]')!.disabled).toBe(true);
 
-    picker.onCropped({ blob: new Blob([new Uint8Array(800)], { type: 'image/jpeg' }), width: 1024, height: 512 });
-    const uploading = picker.uploadCropped();
+    // Move the frame down with the keyboard: 10 pixels per press (1 % of 1000).
+    frame().dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }));
     await settle();
-    http.expectOne('/api/push/images').flush({ url: 'https://cdn.example.com/crop.jpg' });
-    await uploading;
+    buttonNamed('Upload cropped picture').click();
+    await settle();
+    expect(crops).toHaveLength(1);
+    expect(crops[0]!.area).toEqual({ x: 0, y: 260, width: 1000, height: 500 });
+    expect(crops[0]!.rules).toMatchObject({ targetWidth: 1024, targetHeight: 512, aspectRatio: 2 });
+    const request = http.expectOne('/api/push/images');
+    expect(((request.request.body as FormData).get('file') as File).name).toBe('push-light.jpg');
+    request.flush({ url: 'https://cdn.example.com/crop.jpg' });
     await settle();
     expect(light).toEqual(['https://cdn.example.com/crop.jpg']);
     expect(picker.cropTheme()).toBeNull();
+    expect(root().querySelector('[data-testid="cropper"]')).toBeNull();
   });
 
-  it('refuses a crop of the wrong size, and re-encodes a crop over the size limit', async () => {
+  it('says when even the lowest quality is too big, and cancels the crop', async () => {
     size = { width: 300, height: 400 };
+    cropResult = async () => null;
     await picker.choose('light', file('image/png'));
-    picker.onCropped({ blob: new Blob([new Uint8Array(10)]), width: 600, height: 300 });
     await settle();
-    expect(root().querySelector('[role="alert"]')?.textContent).toContain('The crop came out 600 × 300; it must be 1024 × 512.');
+    buttonNamed('Upload cropped picture').click();
+    await settle();
+    expect(root().querySelector('[role="alert"]')?.textContent).toContain(
+      'Even at lower quality this picture is over 1 MB. Try a simpler picture.',
+    );
+    http.expectNone('/api/push/images');
+    buttonNamed('Cancel').click();
+    await settle();
+    expect(root().querySelector('[data-testid="cropper"]')).toBeNull();
+  });
 
-    picker.onCropped({ blob: new Blob([new Uint8Array(2 * 1048576)]), width: 1024, height: 512 });
-    const uploading = picker.uploadCropped();
+  it('says so when the picture cannot be drawn for cropping', async () => {
+    size = { width: 300, height: 400 };
+    cropResult = async () => {
+      throw new Error('Failed to load image');
+    };
+    await picker.choose('light', file('image/png'));
     await settle();
-    expect(rendered.length).toBe(1);
-    const request = http.expectOne('/api/push/images');
-    expect(((request.request.body as FormData).get('file') as File).size).toBe(500);
-    request.flush({ url: 'https://cdn.example.com/smaller.jpg' });
-    await uploading;
-    expect(light).toEqual(['https://cdn.example.com/smaller.jpg']);
+    buttonNamed('Upload cropped picture').click();
+    await settle();
+    expect(root().querySelector('[role="alert"]')?.textContent).toContain('This picture could not be opened for cropping.');
+    expect(root().querySelector('[data-testid="cropper"]')).toBeNull();
+  });
+
+  it('draws the frame at 1024 × 512 as JPEG, stepping the quality down to fit the limit', async () => {
+    const drawn: number[][] = [];
+    const qualities: number[] = [];
+    const canvas = {
+      width: 0,
+      height: 0,
+      getContext: () => ({
+        fillStyle: '',
+        imageSmoothingQuality: '',
+        fillRect: () => {},
+        drawImage: (...args: unknown[]) => drawn.push(args.slice(1) as number[]),
+      }),
+      toBlob: (done: (blob: Blob) => void, type: string, quality: number) => {
+        qualities.push(quality);
+        // Over the 1 MB limit until the quality is 0.78.
+        done(new Blob([new Uint8Array(quality > 0.8 ? 2 * 1048576 : 900_000)], { type }));
+      },
+    };
+    const createElement = document.createElement.bind(document);
+    const canvasSpy = vi
+      .spyOn(document, 'createElement')
+      .mockImplementation(((tag: string) =>
+        tag === 'canvas' ? (canvas as unknown as HTMLCanvasElement) : createElement(tag)) as typeof document.createElement);
+    const OriginalImage = globalThis.Image;
+    globalThis.Image = class {
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      set src(_url: string) {
+        setTimeout(() => this.onload?.());
+      }
+    } as unknown as typeof Image;
+    try {
+      size = { width: 3000, height: 2000 };
+      picker.crop = cropToTarget;
+      await picker.choose('dark', file('image/png'));
+      await settle();
+      buttonNamed('Upload cropped picture').click();
+      await settle();
+      expect(canvas.width).toBe(1024);
+      expect(canvas.height).toBe(512);
+      expect(drawn).toEqual([[0, 250, 3000, 1500, 0, 0, 1024, 512]]);
+      expect(qualities).toEqual([0.92, 0.85, 0.78]);
+      const request = http.expectOne('/api/push/images');
+      const uploaded = (request.request.body as FormData).get('file') as File;
+      expect(uploaded.type).toBe('image/jpeg');
+      expect(uploaded.size).toBe(900_000);
+      expect((request.request.body as FormData).get('theme')).toBe('dark');
+      request.flush({ url: 'https://cdn.example.com/dark.jpg' });
+      await settle();
+      expect(dark).toEqual(['https://cdn.example.com/dark.jpg']);
+    } finally {
+      canvasSpy.mockRestore();
+      globalThis.Image = OriginalImage;
+    }
   });
 
   it('refuses other types and big files before uploading', async () => {

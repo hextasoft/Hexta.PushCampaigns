@@ -28,6 +28,7 @@ export { pushCampaignsUnsavedChangesGuard, type HasUnsavedChanges } from './lib/
 export { PushPreviewComponent } from './lib/components/push-preview.component';
 export { AudienceBuilderComponent } from './lib/components/audience-builder.component';
 export { ImagePickerComponent, type PushImageTheme } from './lib/components/image-picker.component';
+export { PushCropperComponent } from './lib/components/cropper.component';
 
 // Helpers
 export { languageDirection, countCharacters, applyTokens, type PushToken, type TextDirection } from './lib/logic/text';

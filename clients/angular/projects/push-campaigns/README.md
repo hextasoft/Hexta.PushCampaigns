@@ -9,9 +9,8 @@ them and maps its own colours onto them.
 > **Pre-release.** Not on npmjs.com yet; the API may still change.
 
 - Angular 22 (standalone components, `OnPush`, signals, `httpResource`).
-- Peer dependencies: `@angular/core`, `@angular/common`, `@angular/router` 22.2 or later, `rxjs` 7.8, and
-  [`ngx-image-cropper`](https://github.com/Mawi137/ngx-image-cropper) 9.1 (MIT, supports Angular 17.3 and later;
-  used only for the picture cropper).
+- Peer dependencies: `@angular/core`, `@angular/common`, `@angular/router` 22.2 or later, and `rxjs` 7.8. The picture
+  cropper is built in (no cropper package to install).
 - Dependency: [`@hexta/push-campaigns-core`](../../../core/README.md), the framework-free half shared with the React
   pages (HTTP shapes, editor and report logic, picture planning, labels). The helpers and shapes below are re-exported
   from it, so imports from `@hexta/push-campaigns` keep working.
@@ -27,7 +26,7 @@ cd angular
 npm ci
 npx ng build push-campaigns          # → dist/push-campaigns
 # in the product:
-npm install ngx-image-cropper@^9.1.7 ../path/to/clients/core ../path/to/clients/angular/dist/push-campaigns
+npm install ../path/to/clients/core ../path/to/clients/angular/dist/push-campaigns
 ```
 
 ## Configure
@@ -127,7 +126,7 @@ The services (`PushCampaignsSettings`, `PushCampaignsApi`, `PushConfigStore`, `P
 in the application's providers. Injected anywhere `providePushCampaigns()` is not above (for example in a root
 service of the product), they throw "Push campaigns are not configured…" instead of using another route's options.
 
-Also exported: `PushPreviewComponent`, `AudienceBuilderComponent`, `ImagePickerComponent`, `PushCampaignsApi`,
+Also exported: `PushPreviewComponent`, `AudienceBuilderComponent`, `ImagePickerComponent`, `PushCropperComponent`, `PushCampaignsApi`,
 `PushConfigStore`, `PushConfirmService`, helpers (`languageDirection`, `countCharacters`, `applyTokens`,
 `notificationImageRules`, `planImage`, `funnel`) and the HTTP shapes.
 
@@ -141,9 +140,12 @@ Also exported: `PushPreviewComponent`, `AudienceBuilderComponent`, `ImagePickerC
   languages is built in.
 - **Pictures** (per language, ported from ZippDrive's picker): a light picture and an optional dark one (phones in dark
   mode fall back to the light one). JPEG, PNG or WebP within `image.maxBytes`. A picture of exactly 1024 × 512 (for
-  2:1) is uploaded as it is; a larger picture of the right shape is scaled on a canvas; anything else opens a cropper
-  locked to the shape whose result is 1024 wide. Scaled and cropped pictures are JPEG, with the quality stepped down
-  (0.92 → 0.5) until they fit the size limit. Uploads go to `POST /images` with the theme; the campaign keeps the
+  2:1) is uploaded as it is; a larger picture of the right shape is scaled on a canvas; anything else opens the
+  built-in cropper (`PushCropperComponent`, `<hpc-cropper>`, the same cropper and core logic as the React pages): a
+  frame locked to the shape, dragged with the mouse or a finger, or moved with the arrow keys (Shift moves ten times
+  further), made bigger or smaller with + and − or the *Frame size* slider, and kept inside the picture. The frame's
+  part of the picture is drawn at exactly 1024 × 512, scaled up or down. Scaled and cropped pictures are JPEG, with
+  the quality stepped down (0.92 → 0.5) until they fit the size limit. Uploads go to `POST /images` with the theme; the campaign keeps the
   picture store's key (`imageKey`, `imageKeyDark`) and the preview shows the returned address. The server's warnings
   (for example a shape other than 2:1) are shown with the upload notice; a refusal is shown as the server words it.
   A language without its own picture uses the default language's, and the preview says so.
@@ -228,7 +230,8 @@ purpose (they show the phone, not the product), with their own light/dark toggle
 
 Every field has a label; tabs are WAI-ARIA tablists (arrow keys, Home, End); counts, saves, uploads and errors are
 announced through live regions; the confirmation is a native modal `<dialog>` (Esc cancels; for deletes the safe
-choice has focus); the cropper frame is labelled and moves with the arrow keys; pictures have alt text naming the
+choice has focus); the cropper frame is labelled, described by the crop help, and moves with the arrow keys (Shift for
+larger steps, + and − to resize), and its size slider has a label; pictures have alt text naming the
 language and mode. Below 760 px the list turns into cards and the editor into one column with the preview after the
 form.
 
@@ -257,6 +260,9 @@ with the server's mount; the choice is kept for the browser tab:
   kept only to explain what is missing when it is not configured). Products that inject `PushCampaignsApi`,
   `PushConfigStore`, `PushConfirmService` or `PushCampaignsSettings` must do so below the injector that has
   `providePushCampaigns()`; with it in the application's providers, nothing changes.
+- **Unreleased**: the picture cropper is built in (`PushCropperComponent`, on the core's crop logic, as in the React
+  pages); `ngx-image-cropper` is no longer a peer dependency and can be removed from products that installed it only
+  for these pages.
 
 ## What changed from the ZippDrive originals
 
@@ -264,8 +270,8 @@ with the server's mount; the choice is kept for the browser tab:
   limits from `GET /config` (max bytes, aspect ratio) instead of fixed constants; uploads to `POST /images` (one file →
   `{ key, url }`) instead of ZippDrive's own upload with object paths and slugs; messages shown inline and announced instead
   of the alert service; the canvas output steps the JPEG quality down until it fits instead of refusing; transparent
-  PNGs are painted on white before JPEG encoding; ngx-image-cropper 9 (standalone `ImageCropperComponent`) instead of 7
-  (`ImageCropperModule`); `onlyScaleDown` is off so small pictures still come out 1024 wide; all text is in `labels`.
+  PNGs are painted on white before JPEG encoding; a built-in cropper (the frame drawn at the target size, so small
+  pictures still come out 1024 wide) instead of ngx-image-cropper 7 (`ImageCropperModule`); all text is in `labels`.
 - Send page preview: a standalone component with Android, iPhone and browser mock-ups (ZippDrive has one), the light/
   dark toggle as `aria-pressed` buttons, tokens configurable (`tokens`), and right-to-left text.
 

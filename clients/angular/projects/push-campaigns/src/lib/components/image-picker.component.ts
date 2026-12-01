@@ -1,12 +1,13 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input, output, signal } from '@angular/core';
-import { ImageCroppedEvent, ImageCropperComponent } from 'ngx-image-cropper';
+import { cropToTarget, roundCrop, type CropArea } from '@hexta/push-campaigns-core';
 import { firstValueFrom } from 'rxjs';
 import { PushCampaignsApi } from '../api';
 import { checkImageFile, readImageSize } from '../logic/image-check';
-import { cropSizeProblem, notificationImageRules, planImage, renderToTarget } from '../logic/notification-image';
+import { notificationImageRules, planImage, renderToTarget } from '../logic/notification-image';
 import { PushCampaignsSettings } from '../options';
 import { problemMessages } from '../ui/problem';
 import { HPC_BASE_STYLES } from '../ui/styles';
+import { PushCropperComponent } from './cropper.component';
 
 export type PushImageTheme = 'light' | 'dark';
 
@@ -17,7 +18,8 @@ let pickerIds = 0;
  * - type and size are checked against the configuration first;
  * - a picture of exactly the target size (1024 × 512 for 2:1) is uploaded as it is;
  * - a larger picture of the right shape is scaled down on a canvas;
- * - anything else opens a cropper (ngx-image-cropper) locked to the shape, whose result is 1024 wide;
+ * - anything else opens the built-in cropper (`hpc-cropper`, the same as the React library's) locked to the shape;
+ *   the frame's part of the picture is drawn at exactly the target size;
  * - scaled and cropped pictures are encoded as JPEG, lowering the quality until they fit the size limit;
  * - uploads go to `POST /images` (multipart: the file and its theme → `{ key, url, … }`); the key is what the campaign
  *   keeps (`imageKeyChange`), the address is for the preview (`imageUrlChange`); a refusal is shown as the server
@@ -26,7 +28,7 @@ let pickerIds = 0;
  */
 @Component({
   selector: 'hpc-image-picker',
-  imports: [ImageCropperComponent],
+  imports: [PushCropperComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './image-picker.component.html',
   styles: [HPC_BASE_STYLES, `
@@ -39,7 +41,6 @@ let pickerIds = 0;
     .row { display: flex; gap: 6px; flex-wrap: wrap; }
     .cropper { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid var(--_border); border-radius: var(--_radius-sm); background: var(--_surface-muted); }
     .cropper-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
-    .cropper-host { max-width: 640px; }
     @media (max-width: 480px) { .grid { grid-template-columns: minmax(0, 1fr); } }
   `],
 })
@@ -72,7 +73,8 @@ export class ImagePickerComponent {
   protected readonly cropTheme = signal<PushImageTheme | null>(null);
   protected readonly cropFile = signal<File | null>(null);
   protected readonly cropSource = signal<{ width: number; height: number } | null>(null);
-  protected readonly croppedBlob = signal<Blob | null>(null);
+  /** The cropper's frame, in picture pixels. */
+  protected readonly cropArea = signal<CropArea | null>(null);
   protected readonly cropError = signal<string | null>(null);
 
   protected readonly hint = computed(() =>
@@ -95,6 +97,8 @@ export class ImagePickerComponent {
   protected measure: (file: Blob) => Promise<{ width: number; height: number }> = readImageSize;
   /** Scales or re-encodes on a canvas (replaceable in tests). */
   protected render: typeof renderToTarget = renderToTarget;
+  /** Draws the cropper's frame at the target size within the size limit (replaceable in tests). */
+  protected crop: typeof cropToTarget = cropToTarget;
 
   protected slotName(theme: PushImageTheme): string {
     return theme === 'light' ? this.settings.labels.imageLight : this.settings.labels.imageDark;
@@ -153,43 +157,35 @@ export class ImagePickerComponent {
     this.cropTheme.set(theme);
     this.cropFile.set(file);
     this.cropSource.set(size);
-    this.croppedBlob.set(null);
+    this.cropArea.set(null);
     this.cropError.set(null);
-  }
-
-  protected onCropped(event: ImageCroppedEvent): void {
-    if (!event.blob) return;
-    this.croppedBlob.set(event.blob);
-    const problem = cropSizeProblem({ width: event.width ?? 0, height: event.height ?? 0 }, this.rules());
-    this.cropError.set(problem ? this.settings.text('cropWrongSize', problem) : null);
-  }
-
-  protected onCropFailed(): void {
-    this.error.set(this.settings.labels.cropFailed);
-    this.cancelCrop();
   }
 
   protected cancelCrop(): void {
     this.cropTheme.set(null);
     this.cropFile.set(null);
     this.cropSource.set(null);
-    this.croppedBlob.set(null);
+    this.cropArea.set(null);
     this.cropError.set(null);
   }
 
+  /** Draws the frame's part at the target size (JPEG, quality stepped down to fit) and uploads it. */
   protected async uploadCropped(): Promise<void> {
     const theme = this.cropTheme();
-    const blob = this.croppedBlob();
-    if (!theme || !blob) {
+    const file = this.cropFile();
+    const area = this.cropArea();
+    if (!theme || !file || !area) {
       this.cropError.set(this.settings.labels.cropWait);
       return;
     }
-    if (this.cropError()) return;
-    let output: Blob | null = blob;
     const rules = this.rules();
-    if (rules.maxFileSizeBytes > 0 && blob.size > rules.maxFileSizeBytes) {
-      // Lower the quality step by step until it fits.
-      output = await this.render(blob, rules).catch(() => null);
+    let output: Blob | null;
+    try {
+      output = await this.crop(file, roundCrop(area), rules);
+    } catch {
+      this.error.set(this.settings.labels.cropFailed);
+      this.cancelCrop();
+      return;
     }
     if (!output) {
       this.cropError.set(this.settings.text('imageStillTooBig', { max: this.settings.bytes(rules.maxFileSizeBytes) }));
