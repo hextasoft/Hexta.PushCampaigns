@@ -23,7 +23,7 @@ clients and of ZippDrive's own push code added requirements. ADRs 0012 and 0013 
 3. **Sending lease.** A dispatcher run takes a campaign with a lease (`LockedUntil`, `LeaseId`, `Dispatcher:LeaseSeconds`,
    default 600) renewed before every chunk, and records each chunk's results at once. A campaign still "sending"
    after its lease is resumed by the next run, which sends only to recipients with no recorded result; only the chunk
-   in flight when a run stopped can be sent twice. Cancelling a sending campaign makes the next renewal fail, so it
+   in flight when a run stopped can be sent twice (at least once for that chunk; the owner accepted this on 1 Dec 2026). Cancelling a sending campaign makes the next renewal fail, so it
    stops after the current chunk. Status changes are conditional updates in the store.
 4. **Audience hint.** Recipients stay an `IAsyncEnumerable`; the engine passes a `PushAudienceHint` (conditions and
    device kinds) so an adapter can filter in its own database. It is only a hint: the engine applies every condition

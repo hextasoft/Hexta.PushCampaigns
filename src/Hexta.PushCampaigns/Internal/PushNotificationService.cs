@@ -100,8 +100,12 @@ internal sealed class PushNotificationService : IPushNotificationService
         var batch = PushBatchResult.Create(results);
         activity?.SetTag("push.notifications", results.Length);
         activity?.SetTag("push.failed", batch.FailedCount);
+        // The providers this batch actually reached (with several registered, often just one of them).
+        var reached = string.Join(", ", results
+            .SelectMany(x => x.Provider.Split(", ", StringSplitOptions.RemoveEmptyEntries))
+            .Distinct(StringComparer.OrdinalIgnoreCase));
         Log.BatchCompleted(
-            _logger, _label, results.Length, batch.SucceededCount, batch.FailedCount,
+            _logger, reached.Length == 0 ? _label : reached, results.Length, batch.SucceededCount, batch.FailedCount,
             (long)_timeProvider.GetElapsedTime(started).TotalMilliseconds);
         return batch;
     }

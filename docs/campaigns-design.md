@@ -92,7 +92,8 @@ preferences (offers on/off, language) are stored by the package itself, register
     "Personalisation": [ { "Token": "FirstName", "Fact": "firstName", "Fallback": "there", "Fallbacks": { "ta": "நண்பரே" } } ],
     "ConfirmAudienceAbove": 1000,                            // larger audiences need an explicit confirmation
     "Endpoints": { "OpenTokenKey": "<secret, 32+ characters>", "OpenTokenDays": 30, "DevicePolicy": null, "ReceiptsPerMinute": 300 },
-    "Dispatcher": { "IntervalSeconds": 60, "LeaseSeconds": 600 }
+    "Dispatcher": { "IntervalSeconds": 60, "LeaseSeconds": 600 },
+    "Providers": { "Browser": "WebPush" }                   // provider per device kind (ADR 0015); others: the default
   }
 }
 ```
@@ -129,7 +130,14 @@ configuration fails at start-up (the core package's options validation pattern).
   with the product's display names, as JSON pages and CSV; progress while sending. Per-person rows are kept
   `Retention:ResultsDays` (default 90), totals for ever.
 - **Sending survives restarts:** a lease per campaign and results recorded per chunk; a stopped run is resumed without
-  sending twice (except the chunk in flight).
+  sending twice, except the chunk in flight. Delivery is **at least once** for that chunk (at most `SendChunkSize`
+  people, default 1,000): if the process stops after the provider accepted a chunk but before its results were saved,
+  the next run sends that chunk again and those people may get the notification twice. The owner accepted this on
+  1 Dec 2026; the Android collapse key (the campaign id) makes a repeat replace the first notification on the phone.
+- **Each device through its provider:** `Providers` names the push provider for a kind of device (for example
+  `"Browser": "WebPush"` with Firebase as the default provider), so one campaign reaches phones and browsers in one
+  send (ADR 0015). Kinds not listed go to the default provider; a name that is not registered fails those recipients
+  (`notSupported`) and the rest are sent.
 
 The built-in festival calendar is India's; products outside India supply their own `IFestivalCalendar` (or turn the
 calendar off). The built-in Indian states are likewise only a default option set.

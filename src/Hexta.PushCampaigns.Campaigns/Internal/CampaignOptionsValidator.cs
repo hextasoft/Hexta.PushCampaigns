@@ -116,6 +116,13 @@ internal sealed partial class CampaignOptionsValidator : IValidateOptions<Campai
         }
 
         CheckRange(failures, nameof(options.ConfirmAudienceAbove), options.ConfirmAudienceAbove, 0, 10_000_000);
+        foreach (var provider in options.Providers ?? new Dictionary<PushDeviceKind, string>())
+        {
+            if (string.IsNullOrWhiteSpace(provider.Value))
+            {
+                failures.Add($"Providers.{provider.Key} must name a push provider, for example \"WebPush\".");
+            }
+        }
 
         if (options.Dispatcher is null)
         {

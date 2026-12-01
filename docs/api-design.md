@@ -1263,6 +1263,8 @@ Decision record: [ADR 0014](adr/0014-phase-7-storage-endpoints-and-campaign-rule
   `ConfirmAudienceAbove`, `LanguageOptions.Direction` and `GetDirection()`, `ImageOptions` (`EnforceAspectRatio`,
   `MinWidth`, `MaxWidth`, `MaxHeight`, `TargetWidth`, `TargetHeight`, `JpegQuality`, `MinJpegQuality`,
   `MaxUploadBytes`); `Retention.ResultsDays` default 90.
+- `CampaignOptions.Providers` (`IDictionary<PushDeviceKind, string>`, added on merging ADR 0015): the provider name for a
+  kind of device; campaign notifications for that kind use `PushTarget.RoutedDevices`. Empty by default.
 - `IPushAudienceSource`: default methods `GetRecipientsAsync(sender, hint, ct)` and `GetDisplayNamesAsync`.
 - `IPushCampaignStore`: `DeleteCampaignAsync`, paged `ListCampaignsAsync`, `TryLeaseAsync`, `RenewLeaseAsync`,
   `CompleteSendAsync`, `ReleaseLeaseAsync`, `TryDeferAsync`, `SetTargetedAsync`, `ArchiveResultsAsync`,

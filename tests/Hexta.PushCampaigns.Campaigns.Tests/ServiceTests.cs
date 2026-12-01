@@ -176,6 +176,7 @@ public sealed class ServiceTests
         Assert.Equal(original.Contents, copy.Contents);
         Assert.Equal([PushDeviceKind.Android], copy.Devices);
         Assert.Null(copy.ScheduledFor);
+        Assert.Equal("Pongal (copy)", (await harness.Service.DuplicateAsync(Platform, copy.Id, Ct)).Name);
     }
 
     [Fact]

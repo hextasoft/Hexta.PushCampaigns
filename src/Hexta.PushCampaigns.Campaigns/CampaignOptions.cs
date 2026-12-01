@@ -83,6 +83,13 @@ public sealed class CampaignOptions
     /// <summary>Background sending.</summary>
     public DispatcherOptions Dispatcher { get; set; } = new();
 
+    /// <summary>
+    /// The push provider each kind of device is sent through, by the provider's name (ADR 0015), for example
+    /// <c>{ "Browser": "WebPush" }</c> when Firebase is the default provider and Web Push sends to browsers. Kinds not
+    /// listed go to the default provider. Default none: every device goes to the default (or only) provider.
+    /// </summary>
+    public IDictionary<PushDeviceKind, string> Providers { get; set; } = new Dictionary<PushDeviceKind, string>();
+
     /// <summary>The languages in effect: <see cref="Languages"/>, or English alone when none are configured.</summary>
     public IReadOnlyList<LanguageOptions> EffectiveLanguages =>
         Languages.Count > 0 ? [.. Languages] : [new LanguageOptions { Code = "en", Name = "English" }];

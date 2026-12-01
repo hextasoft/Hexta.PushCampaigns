@@ -99,7 +99,8 @@ internal sealed class PushCampaignService : IPushCampaignService
     {
         _engine.Rules.EnsureSenderAllowed(sender);
         var campaign = await GetOwnedAsync(sender, id, cancellationToken).ConfigureAwait(false);
-        var name = campaign.Name + " (copy)";
+        // A copy of a copy keeps one "(copy)" rather than adding another.
+        var name = campaign.Name.EndsWith(" (copy)", StringComparison.Ordinal) ? campaign.Name : campaign.Name + " (copy)";
         var copy = new PushCampaign
         {
             Id = Guid.NewGuid(),

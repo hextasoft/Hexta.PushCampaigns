@@ -194,6 +194,33 @@ public sealed class DispatcherTests
     }
 
     [Fact]
+    public async Task Each_kind_of_device_goes_through_the_provider_configured_for_it()
+    {
+        var harness = new Harness(options => options.Providers[PushDeviceKind.Browser] = "WebPush");
+        await harness.AddAsync("u1", devices: [PushDeviceKind.Android, PushDeviceKind.Ios, PushDeviceKind.Browser]);
+        await harness.ScheduleNowAsync(Platform);
+
+        await harness.Dispatcher.DispatchDueAsync(Ct);
+
+        var browser = Assert.IsType<DeviceListTarget>(harness.Push.To("u1-Browser-2").Target);
+        Assert.Equal(["WebPush"], browser.Providers);
+        Assert.Null(Assert.IsType<DeviceListTarget>(harness.Push.To("u1-Android-0").Target).Providers);
+        Assert.Null(Assert.IsType<DeviceListTarget>(harness.Push.To("u1-Ios-1").Target).Providers);
+    }
+
+    [Fact]
+    public async Task Without_providers_configured_every_device_goes_to_the_default_provider()
+    {
+        var harness = new Harness();
+        await harness.AddAsync("u1", devices: [PushDeviceKind.Android, PushDeviceKind.Browser]);
+        await harness.ScheduleNowAsync(Platform);
+
+        await harness.Dispatcher.DispatchDueAsync(Ct);
+
+        Assert.All(harness.Push.Sent, sent => Assert.Null(Assert.IsType<DeviceListTarget>(sent.Target).Providers));
+    }
+
+    [Fact]
     public async Task Open_token_reports_the_open_once_and_only_for_its_campaign()
     {
         var harness = new Harness();

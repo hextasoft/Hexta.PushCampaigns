@@ -67,12 +67,12 @@ internal sealed class CampaignMessages
                 yield return new CampaignMessage(
                     recipient.RecipientId,
                     devices,
-                    Create(campaign.Id, content, group.Key.Kind, devices.Select(x => x.Device.Token), openToken, isTest));
+                    Create(campaign.Id, content, group.Key.Kind, devices.Select(x => x.Device.Token).ToList(), openToken, isTest));
             }
         }
     }
 
-    private PushNotification Create(Guid campaignId, CampaignContent content, PushDeviceKind kind, IEnumerable<string> tokens, string? openToken, bool isTest)
+    private PushNotification Create(Guid campaignId, CampaignContent content, PushDeviceKind kind, IReadOnlyList<string> tokens, string? openToken, bool isTest)
     {
         var id = campaignId.ToString("D");
         var data = new Dictionary<string, string>(StringComparer.Ordinal)
@@ -104,7 +104,7 @@ internal sealed class CampaignMessages
             data[CampaignDataKeys.Test] = "1";
         }
 
-        return kind switch
+        var notification = kind switch
         {
             PushDeviceKind.Android => PushNotification.ToDevices(tokens) with
             {
@@ -127,5 +127,16 @@ internal sealed class CampaignMessages
                 Data = data,
             },
         };
+
+        // Each kind of device can go through its own provider (Firebase for phones, Web Push for browsers; ADR 0015).
+        if (_options.Providers?.TryGetValue(kind, out var provider) == true)
+        {
+            notification = notification with
+            {
+                Target = PushTarget.RoutedDevices(tokens.Select(token => new DeviceToken(token, provider))),
+            };
+        }
+
+        return notification;
     }
 }

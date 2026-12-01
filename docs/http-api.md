@@ -80,7 +80,7 @@ The built-in calendar is India's; products elsewhere supply their own `IFestival
 | POST | `/campaigns/{id}/cancel` | drafts and scheduled → cancelled; a sending one stops after its current chunk |
 | POST | `/campaigns/{id}/duplicate` | 201 with a new draft "… (copy)": text, pictures (both modes), links, audience, festival |
 | DELETE | `/campaigns/{id}` | 204; drafts and cancelled campaigns that sent nothing |
-| POST | `/campaigns/{id}/test` | no body: the caller's own devices; `{ "recipientIds": [ … ] }`: up to 20 people of the sender's audience → `{ devices, sent, failed, error }`. Never counted |
+| POST | `/campaigns/{id}/test` | no body: the caller's own devices; `{ "recipientIds": [ … ] }`: up to 20 people of the sender's audience → `{ devices, sent, failed, error }`. Never counted. Test sends fill `{FirstName}` and other words with their fallback (the product's facts about a person come only when a campaign is planned) |
 | POST | `/audience/count` | `{ conditions, devices }` → `{ people, devices, skippedOptedOut, skippedCap }` (the same planning that sends) |
 | GET | `/campaigns/{id}/results` | the delivery report (below) |
 | GET | `/campaigns/{id}/results?details=true&status=&page=&pageSize=` | page of people (below); `pageSize` 1–500, default 50 |

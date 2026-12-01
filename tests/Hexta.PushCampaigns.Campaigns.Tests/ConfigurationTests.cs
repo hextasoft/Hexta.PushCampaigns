@@ -83,6 +83,17 @@ public sealed class ConfigurationTests
     }
 
     [Fact]
+    public void Providers_bind_by_device_kind_and_must_name_a_provider()
+    {
+        using var provider = Services(Section(new() { ["PushCampaigns:Campaigns:Providers:Browser"] = "WebPush" }));
+        var options = provider.GetRequiredService<IOptions<CampaignOptions>>().Value;
+        Assert.Equal("WebPush", options.Providers[PushDeviceKind.Browser]);
+        Assert.False(options.Providers.ContainsKey(PushDeviceKind.Android));
+
+        AssertProblem("Providers.Browser must name a push provider", x => x.Providers[PushDeviceKind.Browser] = " ");
+    }
+
+    [Fact]
     public void Duplicate_dimension_keys_fail() =>
         AssertProblem("Dimension key \"state\" is used more than once", x => x.Dimensions.Add(new DimensionOptions { Key = "STATE", Label = "Again", Options = ["1"] }));
 
