@@ -13,13 +13,14 @@ import {
   TestSendResult,
 } from './models';
 import { PushCampaignsSettings } from './options';
+import { pushCampaignsNotConfigured } from './not-configured';
 
 /**
  * Calls of the HTTP API (docs/http-api.md). Reads that the pages show use `httpResource` with the requests from
  * {@link PushCampaignsApi.read}; changes go through the methods here. Every request carries the configured headers
  * (`X-Push-Sender` when `senderHeader` is on, and any extra headers).
  */
-@Injectable({ providedIn: 'root' })
+@Injectable({ providedIn: 'root', useFactory: pushCampaignsNotConfigured })
 export class PushCampaignsApi {
   private readonly http = inject(HttpClient);
   private readonly settings = inject(PushCampaignsSettings);

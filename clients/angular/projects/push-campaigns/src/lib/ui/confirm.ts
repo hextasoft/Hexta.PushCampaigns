@@ -14,6 +14,7 @@ import {
 } from '@angular/core';
 import { DOCUMENT } from '@angular/common';
 import { PushCampaignsSettings, PushConfirmRequest } from '../options';
+import { pushCampaignsNotConfigured } from '../not-configured';
 import { HPC_BASE_STYLES } from './styles';
 
 /** The built-in confirmation: a native modal `<dialog>` (focus trap, Esc = cancel). */
@@ -74,7 +75,7 @@ export class ConfirmDialogComponent implements AfterViewInit {
 }
 
 /** Asks the user to confirm. Uses the product's dialog when `providePushCampaigns({ confirm })` gives one. */
-@Injectable({ providedIn: 'root' })
+@Injectable({ providedIn: 'root', useFactory: pushCampaignsNotConfigured })
 export class PushConfirmService {
   private readonly settings = inject(PushCampaignsSettings);
   private readonly appRef = inject(ApplicationRef);

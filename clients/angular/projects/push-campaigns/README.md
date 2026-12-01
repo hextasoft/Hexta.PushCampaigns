@@ -101,6 +101,32 @@ changes), and the editor also warns on closing the tab. A product mounting the p
 itself; the editor implements `HasUnsavedChanges`. Products with their own "unsaved changes" interceptor should not
 count `POST …/audience/count`, `…/test` or `…/images` as saves.
 
+### Providing on a route
+
+`providePushCampaigns()` can go in the application's providers (above) or only in the providers of the route that
+shows the pages, so the options and the code load with the lazy route. Two routes can each have their own options,
+for example a platform editor and a shop editor:
+
+```ts
+export const routes: Routes = [
+  {
+    path: 'admin/push',
+    providers: [providePushCampaigns({ apiBaseUrl: '/api/admin/push', sender: 'platform' })],
+    loadChildren: () => import('@hexta/push-campaigns').then((m) => m.pushCampaignsRoutes),
+  },
+  {
+    path: 'shop/push',
+    providers: [providePushCampaigns({ apiBaseUrl: '/api/shop/push', sender: 'tenant' })],
+    loadChildren: () => import('@hexta/push-campaigns').then((m) => m.pushCampaignsRoutes),
+  },
+];
+```
+
+The services (`PushCampaignsSettings`, `PushCampaignsApi`, `PushConfigStore`, `PushConfirmService`) are provided by
+`providePushCampaigns()` in the same injector as the options, so each route gets its own. `provideHttpClient()` stays
+in the application's providers. Injected anywhere `providePushCampaigns()` is not above (for example in a root
+service of the product), they throw "Push campaigns are not configured…" instead of using another route's options.
+
 Also exported: `PushPreviewComponent`, `AudienceBuilderComponent`, `ImagePickerComponent`, `PushCampaignsApi`,
 `PushConfigStore`, `PushConfirmService`, helpers (`languageDirection`, `countCharacters`, `applyTokens`,
 `notificationImageRules`, `planImage`, `funnel`) and the HTTP shapes.
@@ -223,6 +249,14 @@ with the server's mount; the choice is kept for the browser tab:
 - http://localhost:4200/?api=http://localhost:5180/api/shop/push&sender=tenant (the shop's editor)
 - add `&devUser=p01` to act as a seeded person, `&senderHeader=1` to send `X-Push-Sender`; `?api=mock` goes back to
   the pretend server.
+
+## Changes
+
+- **Unreleased**: `providePushCampaigns()` works in a lazy route's `providers` as well as the application's. The
+  services are now provided by `providePushCampaigns()` rather than in the root injector (`providedIn: 'root'` is
+  kept only to explain what is missing when it is not configured). Products that inject `PushCampaignsApi`,
+  `PushConfigStore`, `PushConfirmService` or `PushCampaignsSettings` must do so below the injector that has
+  `providePushCampaigns()`; with it in the application's providers, nothing changes.
 
 ## What changed from the ZippDrive originals
 

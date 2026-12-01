@@ -8,9 +8,9 @@
     "prebuild": "npm run core",
     "pretest": "npm run core",
     "start": "ng serve",
-    "build": "ng build",
+    "build": "ng build push-campaigns",
     "watch": "ng build --watch --configuration development",
-    "test": "ng test"
+    "test": "ng test push-campaigns"
   },
   "private": true,
   "packageManager": "npm@11.17.0",

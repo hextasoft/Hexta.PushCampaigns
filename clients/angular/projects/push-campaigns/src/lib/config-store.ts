@@ -4,10 +4,11 @@ import { PushNames } from '@hexta/push-campaigns-core';
 import { PushCampaignsApi } from './api';
 import { CampaignStatus, PushDeviceKind, PushEditorConfig } from './models';
 import { PushCampaignsSettings } from './options';
+import { pushCampaignsNotConfigured } from './not-configured';
 import { TextDirection } from './logic/text';
 
 /** `GET /config`, loaded once and shared by the pages, plus names for codes. */
-@Injectable({ providedIn: 'root' })
+@Injectable({ providedIn: 'root', useFactory: pushCampaignsNotConfigured })
 export class PushConfigStore {
   private readonly api = inject(PushCampaignsApi);
   private readonly settings = inject(PushCampaignsSettings);
