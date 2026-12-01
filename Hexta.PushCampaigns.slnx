@@ -11,6 +11,7 @@
   </Folder>
   <Folder Name="/samples/">
     <Project Path="samples/Hexta.PushCampaigns.Sample.MinimalApi/Hexta.PushCampaigns.Sample.MinimalApi.csproj" />
+    <Project Path="samples/Hexta.PushCampaigns.Sample.WebPush/Hexta.PushCampaigns.Sample.WebPush.csproj" />
   </Folder>
   <Folder Name="/Solution Items/">
     <File Path=".editorconfig" />

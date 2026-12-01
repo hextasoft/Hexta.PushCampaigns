@@ -1,0 +1,16 @@
+### Open http://localhost:5090/ in a browser first and press "Turn on notifications": the page stores its
+### subscription here (in memory). Then send to every stored subscription:
+
+@host = http://localhost:5090
+
+### Send to every subscribed browser
+POST {{host}}/notify
+Content-Type: application/json
+
+{ "title": "Order ready", "body": "Your order #1042 is packed", "link": "http://localhost:5090/?order=1042" }
+
+### Data only: the service worker receives it without showing anything
+POST {{host}}/notify/data
+Content-Type: application/json
+
+{ "data": { "type": "sync", "since": "2026-12-01T10:00:00Z" } }
