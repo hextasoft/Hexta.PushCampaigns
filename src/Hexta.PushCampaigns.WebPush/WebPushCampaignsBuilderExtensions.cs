@@ -48,7 +48,9 @@ public static class WebPushCampaignsBuilderExtensions
             ServiceDescriptor.Singleton<IValidateOptions<WebPushProviderOptions>, WebPushOptionsValidator>());
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddSingleton<VapidSigner>();
-        services.AddHttpClient(WebPushProviderOptions.HttpClientName);
+        // The factory's default request logging writes the full URL, and a subscription endpoint identifies a browser
+        // (architecture.md section 10: no tokens in logs). Applications can add it back with AddDefaultLogger().
+        services.AddHttpClient(WebPushProviderOptions.HttpClientName).RemoveAllLoggers();
         return builder
             .AddProvider<WebPushProvider>()
             .AddValidator<WebPushLimitsValidator>();

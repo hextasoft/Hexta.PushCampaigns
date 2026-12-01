@@ -1,5 +1,7 @@
 using System.Buffers.Binary;
 using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
+using System.Numerics;
 using System.Security.Cryptography;
 using System.Text;
 
@@ -59,6 +61,12 @@ internal static class EcKeys
     public const int PublicKeyLength = 65;
     public const int PrivateKeyLength = 32;
 
+    private static readonly BigInteger CurvePrime = BigInteger.Parse(
+        "0FFFFFFFF00000001000000000000000000000000FFFFFFFFFFFFFFFFFFFFFFFF", NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+
+    private static readonly BigInteger CurveB = BigInteger.Parse(
+        "05AC635D8AA3A93E7B3EBBD55769886BC651D06B0CC53B0F63BCE3C3E27D2604B", NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+
     /// <summary>0x04 || X || Y, each coordinate 32 bytes.</summary>
     public static byte[] ToUncompressedPoint(ECPoint point)
     {
@@ -76,7 +84,29 @@ internal static class EcKeys
             throw new CryptographicException("Expected an uncompressed P-256 point (65 bytes starting with 0x04).");
         }
 
+        // Checked here because platforms report a point off the curve differently (Windows throws
+        // PlatformNotSupportedException), and a browser key is untrusted input.
+        if (!IsOnCurve(bytes.Slice(1, 32), bytes.Slice(33, 32)))
+        {
+            throw new CryptographicException("The point is not on the P-256 curve.");
+        }
+
         return new ECPoint { X = bytes.Slice(1, 32).ToArray(), Y = bytes.Slice(33, 32).ToArray() };
+    }
+
+    /// <summary>y² = x³ − 3x + b (mod p), with 0 &lt;= x, y &lt; p (SEC 2, secp256r1).</summary>
+    private static bool IsOnCurve(ReadOnlySpan<byte> xBytes, ReadOnlySpan<byte> yBytes)
+    {
+        var x = new BigInteger(xBytes, isUnsigned: true, isBigEndian: true);
+        var y = new BigInteger(yBytes, isUnsigned: true, isBigEndian: true);
+        if (x >= CurvePrime || y >= CurvePrime)
+        {
+            return false;
+        }
+
+        var left = BigInteger.ModPow(y, 2, CurvePrime);
+        var right = ((BigInteger.ModPow(x, 3, CurvePrime) - (3 * x) + CurveB) % CurvePrime + CurvePrime) % CurvePrime;
+        return left == right;
     }
 
     /// <summary>Left-pads a big-endian number to 32 bytes (export can drop leading zero bytes on some platforms).</summary>
