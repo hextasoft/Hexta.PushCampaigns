@@ -414,7 +414,7 @@ public sealed record CampaignBreakdown(string Key, int Sent, int Failed, int Ope
 /// <param name="ByLanguage">By the language people were sent.</param>
 /// <param name="ByDevice">By kind of device (a person with two kinds counts in both).</param>
 /// <param name="ByDay">By day in the default time zone ("yyyy-MM-dd"): sends by the time sent, opens and deliveries by the time reported.</param>
-/// <param name="ByHour">The same by hour ("yyyy-MM-dd HH:00").</param>
+/// <param name="ByHour">The same by hour in UTC: the start of the hour, "yyyy-MM-ddTHH:00:00Z".</param>
 public sealed record CampaignReport(
     CampaignSummary Totals,
     IReadOnlyList<CampaignBreakdown> ByLanguage,

@@ -535,8 +535,9 @@ public interface IPushCampaignEvents
     /// <summary>
     /// Records that a push arrived on the recipient's device (a delivery receipt from the app or service worker),
     /// authorised by the same token as opens. Recorded once per recipient: repeats return true and add nothing.
-    /// Best effort: iPhones report only for pushes with a picture (the notification service extension runs only
-    /// for those), and apps that are force-stopped report nothing.
+    /// Best effort: iPhones report through the notification service extension (every campaign push carries
+    /// mutable-content, but iOS may not run the extension, for example in Low Power Mode or when it runs out of
+    /// time), browsers through the service worker, and apps that are force-stopped report nothing.
     /// </summary>
     /// <param name="openToken">The token from the push data.</param>
     /// <param name="campaignId">The campaign the app says it is (must match the token), or null.</param>
@@ -608,4 +609,16 @@ public interface IPushImageProcessor
     /// <returns>The processed picture.</returns>
     /// <exception cref="CampaignValidationException">The picture can't be read or processed.</exception>
     Task<PushImageFile> ProcessAsync(PushImageFile image, ImageOptions options, CancellationToken cancellationToken);
+}
+
+/// <summary>The rules for picture keys an <see cref="IPushImageStore"/> gives.</summary>
+public static class PushImageKeys
+{
+    /// <summary>
+    /// True for a key campaigns accept: 1 to 200 characters of letters, digits and <c>/ _ - .</c>, not starting with
+    /// "/" and without "..".
+    /// </summary>
+    /// <param name="key">The key.</param>
+    /// <returns>True when it is allowed.</returns>
+    public static bool IsValid(string? key) => key is not null && Internal.CampaignRules.IsImageKey(key);
 }

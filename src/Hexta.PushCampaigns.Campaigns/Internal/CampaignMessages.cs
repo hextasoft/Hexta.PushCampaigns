@@ -9,8 +9,8 @@ internal sealed record CampaignMessage(string RecipientId, IReadOnlyList<Planned
 /// <list type="bullet">
 /// <item>Android: data only (the app builds the notification from the data keys), high priority, collapse key = the
 /// campaign id.</item>
-/// <item>iPhone: title, body and picture as the alert, the same data keys, mutable-content when there is a picture
-/// (the notification service extension adds it).</item>
+/// <item>iPhone: title, body and picture as the alert, the same data keys, and mutable-content on every push
+/// (the notification service extension adds the picture and reports delivery).</item>
 /// <item>Browser: title, body and picture, and the same data keys for the service worker.</item>
 /// </list>
 /// Per-recipient notifications cost no extra requests with Firebase, whose multicast is one request per token anyway.
@@ -117,8 +117,9 @@ internal sealed class CampaignMessages
                 ImageUrl = content.ImageUrl,
                 Data = data,
 
-                // iPhones show a picture only when a notification service extension may change the message.
-                Apple = content.ImageUrl is null ? null : new ApplePushOptions { MutableContent = true },
+                // Every iPhone push lets the app's notification service extension run: it adds the picture and
+                // reports delivery. content-available stays off (no silent background wake-up).
+                Apple = new ApplePushOptions { MutableContent = true },
             },
             _ => PushNotification.ToDevices(tokens, content.Title, content.Body) with
             {

@@ -329,7 +329,7 @@ internal sealed class PushCampaignService : IPushCampaignService
             byLanguage,
             byDevice,
             ByTime(reached, events, at => TimeZoneInfo.ConvertTime(at, zone).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)),
-            ByTime(reached, events, at => TimeZoneInfo.ConvertTime(at, zone).ToString("yyyy-MM-dd HH:00", CultureInfo.InvariantCulture)));
+            ByTime(reached, events, at => at.UtcDateTime.ToString("yyyy-MM-dd'T'HH':00:00Z'", CultureInfo.InvariantCulture)));
     }
 
     /// <summary>Sends by when they were sent; opens and deliveries by when they were reported (each person once per slot).</summary>

@@ -406,6 +406,12 @@ public sealed class EndpointOptions
 
     /// <summary>How long an open token is accepted after the push is sent, in days. 1 to 365; default 30.</summary>
     public int OpenTokenDays { get; set; } = 30;
+
+    /// <summary>
+    /// Open and delivery reports accepted per minute from one network address (they need no sign-in). 10 to 100,000;
+    /// default 300. More get HTTP 429.
+    /// </summary>
+    public int ReceiptsPerMinute { get; set; } = 300;
 }
 
 /// <summary>How campaigns are sent in the background.</summary>

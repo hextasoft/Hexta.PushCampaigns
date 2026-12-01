@@ -98,6 +98,7 @@ internal sealed partial class CampaignOptionsValidator : IValidateOptions<Campai
             }
 
             CheckRange(failures, "Endpoints.OpenTokenDays", options.Endpoints.OpenTokenDays, 1, 365);
+            CheckRange(failures, "Endpoints.ReceiptsPerMinute", options.Endpoints.ReceiptsPerMinute, 10, 100_000);
         }
 
         foreach (var word in options.Personalisation ?? [])

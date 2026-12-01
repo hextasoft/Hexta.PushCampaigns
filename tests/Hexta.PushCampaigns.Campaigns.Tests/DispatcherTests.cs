@@ -160,7 +160,7 @@ public sealed class DispatcherTests
     }
 
     [Fact]
-    public async Task No_picture_needs_no_apple_options_and_no_link_leaves_the_key_out()
+    public async Task Iphone_always_gets_mutable_content_without_background_wake_and_no_link_leaves_the_key_out()
     {
         var harness = new Harness();
         await harness.AddAsync("u1", devices: [PushDeviceKind.Ios]);
@@ -169,7 +169,7 @@ public sealed class DispatcherTests
         await harness.Dispatcher.DispatchDueAsync(Ct);
 
         var sent = Assert.Single(harness.Push.Sent);
-        Assert.Null(sent.Apple);
+        Assert.Equal((true, false), (sent.Apple!.MutableContent, sent.Apple.ContentAvailable));
         Assert.False(sent.Data.ContainsKey(CampaignDataKeys.Link));
         Assert.False(sent.Data.ContainsKey(CampaignDataKeys.Image));
     }
