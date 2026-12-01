@@ -304,9 +304,9 @@ export interface WebPushSubscriptionKeys {
 export interface DeviceRegistration {
   token?: string;
   platform: PushDeviceKind;
-  /** BCP 47 tag, e.g. `ta-IN`. */
+  /** BCP 47 tag, e.g. `ta-IN`. Left out: the server keeps the stored one; `null` or `""`: cleared. */
   language?: string | null;
-  /** IANA id, e.g. `Asia/Kolkata`; unknown ones are ignored by the server. */
+  /** IANA id, e.g. `Asia/Kolkata`; unknown ones are ignored by the server. Left out: kept; `null` or `""`: cleared. */
   timeZone?: string | null;
   subscription?: WebPushSubscriptionKeys;
 }

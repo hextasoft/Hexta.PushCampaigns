@@ -28,15 +28,27 @@ export const PUSH_CAMPAIGNS_OPTIONS = new InjectionToken<PushCampaignsOptions>('
  * together, in the injector this is added to, so the pages find them on a lazy route too. Two routes can show the
  * pages with different options (for example `/admin/push` and `/shop/push`), each with its own services.
  */
-export function providePushCampaigns(options: PushCampaignsOptions): EnvironmentProviders {
-  checkPushCampaignsOptions(options, 'providePushCampaigns');
+export function providePushCampaigns(
+  options: PushCampaignsOptions | (() => PushCampaignsOptions),
+): EnvironmentProviders {
+  // A function runs in the injection context, so the options can use the product's services, for example
+  // `providePushCampaigns(() => ({ …, confirm: (request) => dialog.ask(request) }))` with `dialog = inject(MyDialog)`.
+  const optionsProvider =
+    typeof options === 'function'
+      ? { provide: PUSH_CAMPAIGNS_OPTIONS, useFactory: () => checked(options()) }
+      : { provide: PUSH_CAMPAIGNS_OPTIONS, useValue: checked(options) };
   return makeEnvironmentProviders([
-    { provide: PUSH_CAMPAIGNS_OPTIONS, useValue: options },
+    optionsProvider,
     { provide: PushCampaignsSettings, useFactory: () => new PushCampaignsSettings() },
     { provide: PushCampaignsApi, useFactory: () => new PushCampaignsApi() },
     { provide: PushConfigStore, useFactory: () => new PushConfigStore() },
     { provide: PushConfirmService, useFactory: () => new PushConfirmService() },
   ]);
+}
+
+function checked(options: PushCampaignsOptions): PushCampaignsOptions {
+  checkPushCampaignsOptions(options, 'providePushCampaigns');
+  return options;
 }
 
 /**

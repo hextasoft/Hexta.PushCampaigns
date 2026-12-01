@@ -1,6 +1,6 @@
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
-import { EnvironmentInjector, createEnvironmentInjector } from '@angular/core';
+import { EnvironmentInjector, createEnvironmentInjector, inject } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { Router, Routes, provideRouter } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
@@ -142,6 +142,37 @@ describe('providePushCampaigns on a lazy route', () => {
     expect(() => parent.get(PushConfigStore)).toThrow(/providePushCampaigns/);
     expect(() => parent.get(PushConfirmService)).toThrow(/providePushCampaigns/);
     child.destroy();
+  });
+
+  it('builds the options in the injection context when given a function', () => {
+    class ProductDialog {
+      readonly asked: string[] = [];
+      async ask(request: PushConfirmRequest): Promise<boolean> {
+        this.asked.push(request.message);
+        return false;
+      }
+    }
+    TestBed.configureTestingModule({ providers: [provideHttpClient(), provideHttpClientTesting(), ProductDialog] });
+    const parent = TestBed.inject(EnvironmentInjector);
+    const child = createEnvironmentInjector(
+      [
+        providePushCampaigns(() => {
+          const dialog = inject(ProductDialog);
+          return { apiBaseUrl: '/api/admin/push', sender: 'platform', confirm: (request) => dialog.ask(request) };
+        }),
+      ],
+      parent,
+    );
+
+    const settings = child.get(PushCampaignsSettings);
+    expect(settings.apiBaseUrl).toBe('/api/admin/push');
+    void settings.options.confirm!({ title: 'Delete?', message: 'Delete Pongal?', confirmLabel: 'Delete', cancelLabel: 'Keep', tone: 'danger' });
+    expect(TestBed.inject(ProductDialog).asked).toEqual(['Delete Pongal?']);
+
+    const broken = createEnvironmentInjector([providePushCampaigns(() => ({ apiBaseUrl: '', sender: 'platform' }))], parent);
+    expect(() => broken.get(PushCampaignsSettings)).toThrow(/providePushCampaigns/);
+    child.destroy();
+    broken.destroy();
   });
 
   it('still works when the application provides it and the route only loads the pages', async () => {

@@ -94,6 +94,27 @@ describe('Web Push subscribe helper', () => {
     ]);
   });
 
+  it('leaves out a language or time zone the browser cannot tell, so the server keeps what it has', async () => {
+    fakeBrowser('granted');
+    const { client, registered } = fakeClient();
+    const language = Object.getOwnPropertyDescriptor(Navigator.prototype, 'language');
+    Object.defineProperty(navigator, 'language', { value: '', configurable: true });
+    const zone = vi.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions').mockReturnValue({ timeZone: '' } as Intl.ResolvedDateTimeFormatOptions);
+    try {
+      await subscribeToWebPush({ client, vapidPublicKey: 'AQID' });
+      expect(registered[0]).not.toHaveProperty('language');
+      expect(registered[0]).not.toHaveProperty('timeZone');
+
+      // null on purpose clears them.
+      await subscribeToWebPush({ client, vapidPublicKey: 'AQID', language: null, timeZone: null });
+      expect(registered[1]).toMatchObject({ language: null, timeZone: null });
+    } finally {
+      zone.mockRestore();
+      delete (navigator as unknown as Record<string, unknown>)['language'];
+      if (language) Object.defineProperty(Navigator.prototype, 'language', language);
+    }
+  });
+
   it('stops when the person blocks notifications', async () => {
     const browser = fakeBrowser('denied');
     const { client, registered } = fakeClient();

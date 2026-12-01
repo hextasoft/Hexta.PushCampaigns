@@ -54,9 +54,9 @@ export interface WebPushOptions {
   scope?: string;
   /** An existing registration to use instead of registering `serviceWorkerUrl`. */
   registration?: ServiceWorkerRegistration;
-  /** BCP 47 tag sent with the device. Default: the browser's language. */
+  /** BCP 47 tag sent with the device. Default: the browser's language (left out when unknown: the server keeps what it has). `null` clears it. */
   language?: string | null;
-  /** IANA time zone sent with the device. Default: the browser's. */
+  /** IANA time zone sent with the device. Default: the browser's (left out when unknown). `null` clears it. */
   timeZone?: string | null;
 }
 
@@ -88,10 +88,14 @@ export async function subscribeToWebPush(options: WebPushOptions): Promise<WebPu
       applicationServerKey: vapidKeyToBytes(options.vapidPublicKey),
     });
   }
+  // A value the browser can't tell is left out, so the server keeps what it has; null clears only when the product
+  // passes it on purpose.
+  const language = options.language === undefined ? navigator.language || undefined : options.language;
+  const timeZone = options.timeZone === undefined ? browserTimeZone() ?? undefined : options.timeZone;
   await options.client.registerDevice({
     platform: 'browser',
-    language: options.language === undefined ? (navigator.language ?? null) : options.language,
-    timeZone: options.timeZone === undefined ? browserTimeZone() : options.timeZone,
+    ...(language === undefined ? {} : { language }),
+    ...(timeZone === undefined ? {} : { timeZone }),
     subscription: subscriptionKeys(subscription),
   });
   return { status: 'subscribed', subscription };

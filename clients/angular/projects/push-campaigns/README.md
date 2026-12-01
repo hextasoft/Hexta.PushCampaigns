@@ -126,6 +126,18 @@ The services (`PushCampaignsSettings`, `PushCampaignsApi`, `PushConfigStore`, `P
 in the application's providers. Injected anywhere `providePushCampaigns()` is not above (for example in a root
 service of the product), they throw "Push campaigns are not configured…" instead of using another route's options.
 
+When the options need the product's own services (its confirmation dialog, a base address from its configuration),
+pass a function: it runs in the injection context when the pages first need the options.
+
+```ts
+providers: [
+  providePushCampaigns(() => {
+    const dialog = inject(ConfirmService);
+    return { apiBaseUrl: '/api/admin/push', sender: 'platform', confirm: (request) => dialog.ask(request) };
+  }),
+]
+```
+
 Also exported: `PushPreviewComponent`, `AudienceBuilderComponent`, `ImagePickerComponent`, `PushCropperComponent`, `PushCampaignsApi`,
 `PushConfigStore`, `PushConfirmService`, helpers (`languageDirection`, `countCharacters`, `applyTokens`,
 `notificationImageRules`, `planImage`, `funnel`) and the HTTP shapes.
@@ -263,6 +275,8 @@ with the server's mount; the choice is kept for the browser tab:
 - **Unreleased**: the picture cropper is built in (`PushCropperComponent`, on the core's crop logic, as in the React
   pages); `ngx-image-cropper` is no longer a peer dependency and can be removed from products that installed it only
   for these pages.
+- **Unreleased**: `providePushCampaigns()` also takes a function that builds the options in the injection context, so a
+  product can use its own services in them without listing the library's services itself.
 
 ## What changed from the ZippDrive originals
 
