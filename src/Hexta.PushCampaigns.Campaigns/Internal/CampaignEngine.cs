@@ -42,8 +42,54 @@ internal sealed class CampaignEngine
 
     public TimeSpan Lease => TimeSpan.FromSeconds(Options.Dispatcher.LeaseSeconds);
 
+    /// <summary>
+    /// The campaign with each picture key turned into an address by the application's picture store (once per send,
+    /// so signed addresses are fresh). Without a store, keys are left and the https addresses are used.
+    /// </summary>
+    public static async Task<PushCampaign> ResolveImagesAsync(PushCampaign campaign, IPushImageStore? images, CancellationToken cancellationToken)
+    {
+        if (images is null || campaign.Contents.All(x => x.ImageKey is null && x.DarkImageKey is null))
+        {
+            return campaign;
+        }
+
+        var urls = new Dictionary<string, Uri>(StringComparer.Ordinal);
+        async Task<Uri?> UrlAsync(string? key, Uri? fallback)
+        {
+            if (key is null)
+            {
+                return fallback;
+            }
+
+            if (!urls.TryGetValue(key, out var url))
+            {
+                url = await images.GetUrlAsync(key, cancellationToken).ConfigureAwait(false);
+                if (!url.IsAbsoluteUri || url.Scheme != Uri.UriSchemeHttps)
+                {
+                    throw new InvalidOperationException("The picture store must give https addresses.");
+                }
+
+                urls[key] = url;
+            }
+
+            return url;
+        }
+
+        var contents = new List<CampaignContent>(campaign.Contents.Count);
+        foreach (var content in campaign.Contents)
+        {
+            contents.Add(content with
+            {
+                ImageUrl = await UrlAsync(content.ImageKey, content.ImageUrl).ConfigureAwait(false),
+                DarkImageUrl = await UrlAsync(content.DarkImageKey, content.DarkImageUrl).ConfigureAwait(false),
+            });
+        }
+
+        return campaign with { Contents = contents };
+    }
+
     public AudiencePlanner Planner(IPushCampaignStore store, TimeProvider time) =>
-        new(Options, Rules, Languages, store, time);
+        new(Options, Rules, Languages, store, time, QuietHours);
 }
 
 /// <summary>The package's log messages: ids and counts only, never tokens, text or recipient ids.</summary>

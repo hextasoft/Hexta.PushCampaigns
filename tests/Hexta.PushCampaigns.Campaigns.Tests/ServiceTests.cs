@@ -231,7 +231,7 @@ public sealed class ServiceTests
 
         (page, totals) = await harness.Service.ListPageAsync(Platform, CampaignStatus.Sent, 1, 10, Ct);
         Assert.Equal(sent.Id, Assert.Single(page.Items).Id);
-        Assert.Equal(new CampaignTotals(1, 0, 1, 1), totals[sent.Id]);
+        Assert.Equal(new CampaignTotals(1, 0, 1, 1, 1), totals[sent.Id]);
     }
 
     [Fact]
@@ -250,9 +250,9 @@ public sealed class ServiceTests
 
         Assert.NotNull(report);
         Assert.Equal(2, report.Totals.Sent);
-        Assert.Equal([new CampaignBreakdown("en", 1, 0, 0), new CampaignBreakdown("ta", 1, 0, 1)], report.ByLanguage);
-        Assert.Equal([new CampaignBreakdown("android", 1, 0, 1), new CampaignBreakdown("ios", 1, 0, 0)], report.ByDevice);
-        Assert.Equal([new CampaignBreakdown("2026-12-02", 2, 0, 0), new CampaignBreakdown("2026-12-03", 0, 0, 1)], report.ByDay);
+        Assert.Equal([new CampaignBreakdown("en", 1, 0, 0), new CampaignBreakdown("ta", 1, 0, 1, 1)], report.ByLanguage);
+        Assert.Equal([new CampaignBreakdown("android", 1, 0, 1, 1), new CampaignBreakdown("ios", 1, 0, 0)], report.ByDevice);
+        Assert.Equal([new CampaignBreakdown("2026-12-02", 2, 0, 0), new CampaignBreakdown("2026-12-03", 0, 0, 1, 1)], report.ByDay);
         Assert.Null(await harness.Service.GetReportAsync(TenantA, campaign.Id, Ct));
 
         var details = await harness.Service.GetResultPageAsync(Platform, campaign.Id, null, 2, 2, Ct);

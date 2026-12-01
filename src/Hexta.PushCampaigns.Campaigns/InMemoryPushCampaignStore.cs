@@ -13,6 +13,7 @@ public sealed class InMemoryPushCampaignStore : IPushCampaignStore
     private readonly List<CampaignRecipientResult> _results = [];
     private readonly HashSet<(Guid, string)> _resultKeys = [];
     private readonly List<CampaignEvent> _events = [];
+    private readonly HashSet<(AudienceScope, string)> _inactive = [];
 
     /// <inheritdoc />
     public Task SaveCampaignAsync(PushCampaign campaign, CancellationToken cancellationToken)
@@ -166,6 +167,7 @@ public sealed class InMemoryPushCampaignStore : IPushCampaignStore
         {
             _devices.RemoveAll(x => x.Scope == device.Scope && x.Token == device.Token);
             _devices.Add(device with { Failures = 0 });
+            _inactive.Remove((device.Scope, device.Token));
         }
 
         return Task.CompletedTask;
@@ -189,16 +191,17 @@ public sealed class InMemoryPushCampaignStore : IPushCampaignStore
         var ids = recipientIds.ToHashSet(StringComparer.Ordinal);
         lock (_gate)
         {
-            IReadOnlyList<PushDevice> found = [.. _devices.Where(x => x.Scope == scope && ids.Contains(x.RecipientId))];
+            IReadOnlyList<PushDevice> found = [.. _devices.Where(x => x.Scope == scope && ids.Contains(x.RecipientId) && !_inactive.Contains((scope, x.Token)))];
             return Task.FromResult(found);
         }
     }
 
     /// <inheritdoc />
-    public Task RecordDeviceOutcomesAsync(AudienceScope scope, IReadOnlyCollection<string> succeededTokens, IReadOnlyCollection<string> failedTokens, CancellationToken cancellationToken)
+    public Task RecordDeviceOutcomesAsync(AudienceScope scope, IReadOnlyCollection<string> succeededTokens, IReadOnlyCollection<string> failedTokens, IReadOnlyCollection<string> unregisteredTokens, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(succeededTokens);
         ArgumentNullException.ThrowIfNull(failedTokens);
+        ArgumentNullException.ThrowIfNull(unregisteredTokens);
         var ok = succeededTokens.ToHashSet(StringComparer.Ordinal);
         var failed = failedTokens.ToHashSet(StringComparer.Ordinal);
         lock (_gate)
@@ -214,15 +217,36 @@ public sealed class InMemoryPushCampaignStore : IPushCampaignStore
                 if (ok.Contains(device.Token))
                 {
                     _devices[index] = device with { Failures = 0 };
+                    _inactive.Remove((scope, device.Token));
                 }
                 else if (failed.Contains(device.Token))
                 {
                     _devices[index] = device with { Failures = device.Failures + 1 };
                 }
             }
+
+            foreach (var token in unregisteredTokens)
+            {
+                if (_devices.Any(x => x.Scope == scope && x.Token == token))
+                {
+                    _inactive.Add((scope, token));
+                }
+            }
         }
 
         return Task.CompletedTask;
+    }
+
+    /// <summary>True when a device was marked inactive (no longer registered). For tests.</summary>
+    /// <param name="scope">The scope.</param>
+    /// <param name="token">The token.</param>
+    /// <returns>True when inactive.</returns>
+    public bool IsInactive(AudienceScope scope, string token)
+    {
+        lock (_gate)
+        {
+            return _inactive.Contains((scope, token));
+        }
     }
 
     /// <inheritdoc />
@@ -320,16 +344,9 @@ public sealed class InMemoryPushCampaignStore : IPushCampaignStore
             var totals = new Dictionary<Guid, CampaignTotals>();
             foreach (var id in ids)
             {
-                var results = _results.Where(x => x.CampaignId == id).ToList();
-                var opened = _events.Where(x => x.CampaignId == id && x.Kind == CampaignEventKind.Opened)
-                    .Select(x => x.RecipientId).Distinct(StringComparer.Ordinal).Count();
-                if (results.Count > 0 || opened > 0)
+                if (Totals(id) is { } found)
                 {
-                    totals[id] = new CampaignTotals(
-                        results.Count(x => x.Outcome == RecipientOutcome.Sent),
-                        results.Count(x => x.Outcome == RecipientOutcome.Failed),
-                        results.Count(x => x.Outcome == RecipientOutcome.Skipped),
-                        opened);
+                    totals[id] = found;
                 }
             }
 
@@ -343,10 +360,87 @@ public sealed class InMemoryPushCampaignStore : IPushCampaignStore
         ArgumentNullException.ThrowIfNull(campaignEvent);
         lock (_gate)
         {
-            _events.Add(campaignEvent);
+            var repeat = campaignEvent.Kind == CampaignEventKind.Delivered
+                && _events.Any(x => x.CampaignId == campaignEvent.CampaignId && x.RecipientId == campaignEvent.RecipientId && x.Kind == CampaignEventKind.Delivered);
+            if (!repeat)
+            {
+                _events.Add(campaignEvent);
+            }
         }
 
         return Task.CompletedTask;
+    }
+
+    /// <inheritdoc />
+    public Task<bool> ReleaseLeaseAsync(Guid id, Guid leaseId, DateTimeOffset notBefore, CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            if (!_campaigns.TryGetValue(id, out var campaign) || campaign.Status != CampaignStatus.Sending || campaign.LeaseId != leaseId)
+            {
+                return Task.FromResult(false);
+            }
+
+            _campaigns[id] = campaign with { Status = CampaignStatus.Scheduled, NotBefore = notBefore, LockedUntil = null, LeaseId = null };
+            return Task.FromResult(true);
+        }
+    }
+
+    /// <inheritdoc />
+    public Task SetTargetedAsync(Guid id, int targeted, CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            if (_campaigns.TryGetValue(id, out var campaign))
+            {
+                _campaigns[id] = campaign with { Targeted = targeted };
+            }
+        }
+
+        return Task.CompletedTask;
+    }
+
+    /// <inheritdoc />
+    public Task<int> ArchiveResultsAsync(DateTimeOffset sentBefore, CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            var archived = 0;
+            foreach (var campaign in _campaigns.Values.Where(x => x.SentAt is { } sent && sent < sentBefore).ToList())
+            {
+                if (!_results.Any(x => x.CampaignId == campaign.Id) && !_events.Any(x => x.CampaignId == campaign.Id))
+                {
+                    continue;
+                }
+
+                _campaigns[campaign.Id] = campaign with { ArchivedTotals = Totals(campaign.Id) };
+                _results.RemoveAll(x => x.CampaignId == campaign.Id);
+                _resultKeys.RemoveWhere(x => x.Item1 == campaign.Id);
+                _events.RemoveAll(x => x.CampaignId == campaign.Id);
+                archived++;
+            }
+
+            return Task.FromResult(archived);
+        }
+    }
+
+    private CampaignTotals? Totals(Guid id)
+    {
+        var results = _results.Where(x => x.CampaignId == id).ToList();
+        var events = _events.Where(x => x.CampaignId == id).ToList();
+        if (results.Count == 0 && events.Count == 0)
+        {
+            return _campaigns.GetValueOrDefault(id)?.ArchivedTotals;
+        }
+
+        int People(params CampaignEventKind[] kinds) =>
+            events.Where(x => kinds.Contains(x.Kind)).Select(x => x.RecipientId).Distinct(StringComparer.Ordinal).Count();
+        return new CampaignTotals(
+            results.Count(x => x.Outcome == RecipientOutcome.Sent),
+            results.Count(x => x.Outcome == RecipientOutcome.Failed),
+            results.Count(x => x.Outcome == RecipientOutcome.Skipped),
+            People(CampaignEventKind.Opened),
+            People(CampaignEventKind.Opened, CampaignEventKind.Delivered));
     }
 
     /// <inheritdoc />

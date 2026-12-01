@@ -20,16 +20,23 @@ internal sealed class CampaignMessages
     private readonly CampaignOptions _options;
     private readonly LanguageChooser _languages;
     private readonly OpenTokens _tokens;
+    private readonly Personaliser _personaliser;
 
     public CampaignMessages(CampaignOptions options, LanguageChooser languages, OpenTokens tokens)
     {
         _options = options;
         _languages = languages;
         _tokens = tokens;
+        _personaliser = new Personaliser(options);
     }
 
+    /// <summary>
+    /// The notifications for some recipients. The campaign's picture keys must already be resolved to addresses
+    /// (<see cref="PushCampaignDispatcher"/> asks the picture store once per run).
+    /// </summary>
     public IEnumerable<CampaignMessage> Build(PushCampaign campaign, IEnumerable<PlannedRecipient> recipients, DateTimeOffset now, bool isTest = false)
     {
+        var fallback = _languages.ContentFor(campaign.Contents, _languages.Default);
         foreach (var recipient in recipients)
         {
             var openToken = isTest ? null : _tokens.Create(campaign.Id, recipient.RecipientId, now);
@@ -37,7 +44,25 @@ internal sealed class CampaignMessages
                 x => (x.Device.Kind, Language: _languages.ContentFor(campaign.Contents, x.Language).Language));
             foreach (var group in groups)
             {
+                // Each language may have its own light and dark pictures: dark falls back to light and light to dark,
+                // and a language with neither uses the default language's.
                 var content = _languages.ContentFor(campaign.Contents, group.Key.Language);
+                var light = content.ImageUrl ?? content.DarkImageUrl;
+                var dark = content.DarkImageUrl ?? content.ImageUrl;
+                if (light is null)
+                {
+                    light = fallback.ImageUrl ?? fallback.DarkImageUrl;
+                    dark = fallback.DarkImageUrl ?? fallback.ImageUrl;
+                }
+
+                content = content with
+                {
+                    Title = _personaliser.Render(content.Title, recipient.Facts, content.Language),
+                    Body = _personaliser.Render(content.Body, recipient.Facts, content.Language),
+                    ImageUrl = light,
+                    DarkImageUrl = dark,
+                };
+
                 var devices = group.ToList();
                 yield return new CampaignMessage(
                     recipient.RecipientId,
@@ -60,6 +85,7 @@ internal sealed class CampaignMessages
         if (content.ImageUrl is { } image)
         {
             data[CampaignDataKeys.Image] = image.AbsoluteUri;
+            data[CampaignDataKeys.ImageDark] = (content.DarkImageUrl ?? image).AbsoluteUri;
         }
 
         // A link key or an https address, always in the data: PushNotification.Link is left empty.

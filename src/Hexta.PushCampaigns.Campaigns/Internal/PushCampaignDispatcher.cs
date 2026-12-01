@@ -3,10 +3,11 @@ using Microsoft.Extensions.Logging;
 namespace Hexta.PushCampaigns.Campaigns.Internal;
 
 /// <summary>
-/// Sends due campaigns outside quiet hours, in chunks of recipients. Each campaign is held with a lease that is
-/// renewed after every chunk, and each chunk's results are recorded as soon as it is sent, so a run that stops
-/// half-way (a restart, a crash) is resumed by a later run after the lease expires, sending only to recipients with no
-/// recorded result. Only the chunk in flight when a run stops can be sent twice.
+/// Sends due campaigns in chunks of recipients, each on their own clock: people inside their quiet hours (in their
+/// time zone) are held, and the campaign goes back to the schedule until the earliest of their windows ends. Each
+/// campaign is held with a lease renewed after every chunk, and each chunk's results are recorded as soon as it is
+/// sent, so a run that stops half-way (a restart, a crash) is resumed by a later run after the lease expires,
+/// sending only to recipients with no recorded result. Only the chunk in flight when a run stops can be sent twice.
 /// </summary>
 internal sealed class PushCampaignDispatcher : IPushCampaignDispatcher
 {
@@ -16,6 +17,7 @@ internal sealed class PushCampaignDispatcher : IPushCampaignDispatcher
     private readonly IPushNotificationService _push;
     private readonly TimeProvider _time;
     private readonly ILogger<PushCampaignDispatcher> _logger;
+    private readonly IPushImageStore? _images;
 
     public PushCampaignDispatcher(
         CampaignEngine engine,
@@ -23,7 +25,8 @@ internal sealed class PushCampaignDispatcher : IPushCampaignDispatcher
         IPushAudienceSource source,
         IPushNotificationService push,
         TimeProvider time,
-        ILogger<PushCampaignDispatcher> logger)
+        ILogger<PushCampaignDispatcher> logger,
+        IPushImageStore? images = null)
     {
         _engine = engine;
         _store = store;
@@ -31,6 +34,7 @@ internal sealed class PushCampaignDispatcher : IPushCampaignDispatcher
         _push = push;
         _time = time;
         _logger = logger;
+        _images = images;
     }
 
     public async Task<DispatchReport> DispatchDueAsync(CancellationToken cancellationToken = default)
@@ -39,28 +43,6 @@ internal sealed class PushCampaignDispatcher : IPushCampaignDispatcher
         var due = await _store.GetDueCampaignsAsync(now, cancellationToken).ConfigureAwait(false);
         var sent = new List<(Guid, CampaignSummary)>();
         var deferred = new List<(Guid, DateTimeOffset)>();
-        if (due.Count == 0)
-        {
-            return new DispatchReport(sent, deferred);
-        }
-
-        if (_engine.QuietHours.IsQuiet(now))
-        {
-            var notBefore = _engine.QuietHours.NextAllowed(now);
-            foreach (var campaign in due)
-            {
-                // A half-sent campaign keeps its expired lease and is picked up again after the window.
-                if (campaign.Status == CampaignStatus.Scheduled)
-                {
-                    await _store.TryDeferAsync(campaign.Id, notBefore, cancellationToken).ConfigureAwait(false);
-                }
-
-                deferred.Add((campaign.Id, notBefore));
-            }
-
-            CampaignLog.CampaignsDeferred(_logger, due.Count, notBefore);
-            return new DispatchReport(sent, deferred);
-        }
 
         foreach (var campaign in due)
         {
@@ -79,17 +61,28 @@ internal sealed class PushCampaignDispatcher : IPushCampaignDispatcher
                 continue;
             }
 
-            if (await SendAsync(campaign, leaseId, cancellationToken).ConfigureAwait(false) is { } summary)
+            var outcome = await SendAsync(campaign, leaseId, cancellationToken).ConfigureAwait(false);
+            if (outcome.Summary is { } summary)
             {
                 sent.Add((campaign.Id, summary));
+            }
+            else if (outcome.HeldUntil is { } until)
+            {
+                deferred.Add((campaign.Id, until));
             }
         }
 
         return new DispatchReport(sent, deferred);
     }
 
-    /// <summary>Sends a campaign this run holds; null when it was cancelled or taken part-way.</summary>
-    private async Task<CampaignSummary?> SendAsync(PushCampaign campaign, Guid leaseId, CancellationToken cancellationToken)
+    public Task<int> ArchiveOldResultsAsync(CancellationToken cancellationToken = default) =>
+        _store.ArchiveResultsAsync(_time.GetUtcNow().AddDays(-_engine.Options.Retention.ResultsDays), cancellationToken);
+
+    /// <summary>
+    /// Sends a campaign this run holds. Summary when it finished; the time it waits for when some recipients are in
+    /// their quiet hours; neither when it was cancelled or taken part-way.
+    /// </summary>
+    private async Task<(CampaignSummary? Summary, DateTimeOffset? HeldUntil)> SendAsync(PushCampaign campaign, Guid leaseId, CancellationToken cancellationToken)
     {
         var earlier = await _store.GetResultsAsync(campaign.Id, cancellationToken).ConfigureAwait(false);
         var done = earlier.Select(x => x.RecipientId).ToHashSet(StringComparer.Ordinal);
@@ -101,6 +94,7 @@ internal sealed class PushCampaignDispatcher : IPushCampaignDispatcher
         var plan = await _engine.Planner(_store, _time)
             .PlanAsync(_source, campaign.Sender, campaign.Audience, campaign.Devices, done, cancellationToken)
             .ConfigureAwait(false);
+        await _store.SetTargetedAsync(campaign.Id, done.Count + plan.Targets.Count + plan.Skipped.Count, cancellationToken).ConfigureAwait(false);
 
         var at = _time.GetUtcNow();
         if (plan.Skipped.Count > 0)
@@ -110,31 +104,60 @@ internal sealed class PushCampaignDispatcher : IPushCampaignDispatcher
                 cancellationToken).ConfigureAwait(false);
         }
 
+        // People inside their quiet hours wait; nobody is dropped for it.
+        var ready = new List<PlannedRecipient>();
+        DateTimeOffset? heldUntil = null;
+        foreach (var target in plan.Targets)
+        {
+            var zone = target.Zone ?? _engine.QuietHours.DefaultZone;
+            if (_engine.QuietHours.IsQuiet(at, zone))
+            {
+                var next = _engine.QuietHours.NextAllowed(at, zone);
+                heldUntil = heldUntil is null || next < heldUntil ? next : heldUntil;
+            }
+            else
+            {
+                ready.Add(target);
+            }
+        }
+
         var scope = AudienceScope.For(campaign.Sender);
-        foreach (var chunk in plan.Targets.Chunk(_engine.Options.SendChunkSize))
+        var withImages = await CampaignEngine.ResolveImagesAsync(campaign, _images, cancellationToken).ConfigureAwait(false);
+        foreach (var chunk in ready.Chunk(_engine.Options.SendChunkSize))
         {
             // Stop at once when the campaign was cancelled or another run took it over.
             if (!await _store.RenewLeaseAsync(campaign.Id, leaseId, _time.GetUtcNow() + _engine.Lease, cancellationToken).ConfigureAwait(false))
             {
                 CampaignLog.CampaignStopped(_logger, campaign.Id);
-                return null;
+                return (null, null);
             }
 
-            var results = await SendChunkAsync(campaign, scope, chunk, cancellationToken).ConfigureAwait(false);
+            var results = await SendChunkAsync(withImages, scope, chunk, cancellationToken).ConfigureAwait(false);
             await _store.AddResultsAsync(results, cancellationToken).ConfigureAwait(false);
         }
 
-        var sentAt = _time.GetUtcNow();
-        if (!await _store.CompleteSendAsync(campaign.Id, leaseId, sentAt, cancellationToken).ConfigureAwait(false))
+        if (heldUntil is { } until)
+        {
+            if (await _store.ReleaseLeaseAsync(campaign.Id, leaseId, until, cancellationToken).ConfigureAwait(false))
+            {
+                CampaignLog.CampaignsDeferred(_logger, plan.Targets.Count - ready.Count, until);
+                return (null, until);
+            }
+
+            CampaignLog.CampaignStopped(_logger, campaign.Id);
+            return (null, null);
+        }
+
+        if (!await _store.CompleteSendAsync(campaign.Id, leaseId, _time.GetUtcNow(), cancellationToken).ConfigureAwait(false))
         {
             CampaignLog.CampaignStopped(_logger, campaign.Id);
-            return null;
+            return (null, null);
         }
 
         var all = await _store.GetResultsAsync(campaign.Id, cancellationToken).ConfigureAwait(false);
         var summary = PushCampaignService.Summarise(all, []);
         CampaignLog.CampaignSent(_logger, campaign.Id, summary.Sent, summary.Failed, summary.Skipped.Values.Sum(), plan.DeviceCount);
-        return summary;
+        return (summary, null);
     }
 
     private async Task<List<CampaignRecipientResult>> SendChunkAsync(
@@ -145,7 +168,7 @@ internal sealed class PushCampaignDispatcher : IPushCampaignDispatcher
     {
         var messages = _engine.Messages.Build(campaign, chunk, _time.GetUtcNow()).ToList();
         var succeeded = new HashSet<string>(StringComparer.Ordinal);
-        var firstError = new Dictionary<string, string>(StringComparer.Ordinal);
+        var firstError = new Dictionary<string, PushError?>(StringComparer.Ordinal);
         var okTokens = new List<string>();
         var failedTokens = new List<string>();
         var deadTokens = new List<string>();
@@ -159,7 +182,7 @@ internal sealed class PushCampaignDispatcher : IPushCampaignDispatcher
                 var result = batch.Results[index];
                 if (result.Deliveries.Count == 0)
                 {
-                    firstError.TryAdd(message.RecipientId, Describe(result.Error));
+                    firstError.TryAdd(message.RecipientId, result.Error);
                     continue;
                 }
 
@@ -172,21 +195,27 @@ internal sealed class PushCampaignDispatcher : IPushCampaignDispatcher
                     }
                     else
                     {
-                        firstError.TryAdd(message.RecipientId, Describe(delivery.Error));
-                        (delivery.ShouldRemoveToken ? deadTokens : failedTokens).Add(delivery.Recipient);
+                        firstError.TryAdd(message.RecipientId, delivery.Error);
+
+                        // Not registered: the app was removed or the token replaced; the device stops getting
+                        // campaigns (kept, marked inactive, until it registers again). Passing problems (rate limits,
+                        // provider outages, timeouts) don't count against the device.
+                        if (delivery.ShouldRemoveToken)
+                        {
+                            deadTokens.Add(delivery.Recipient);
+                        }
+                        else if (delivery.Error is { IsRetryable: false })
+                        {
+                            failedTokens.Add(delivery.Recipient);
+                        }
                     }
                 }
             }
         }
 
-        foreach (var token in deadTokens)
+        if (okTokens.Count > 0 || failedTokens.Count > 0 || deadTokens.Count > 0)
         {
-            await _store.RemoveDeviceAsync(scope, token, cancellationToken).ConfigureAwait(false);
-        }
-
-        if (okTokens.Count > 0 || failedTokens.Count > 0)
-        {
-            await _store.RecordDeviceOutcomesAsync(scope, okTokens, failedTokens, cancellationToken).ConfigureAwait(false);
+            await _store.RecordDeviceOutcomesAsync(scope, okTokens, failedTokens, deadTokens, cancellationToken).ConfigureAwait(false);
         }
 
         var at = _time.GetUtcNow();
@@ -196,21 +225,23 @@ internal sealed class PushCampaignDispatcher : IPushCampaignDispatcher
             {
                 var language = _engine.Languages.ContentFor(campaign.Contents, target.Devices[0].Language).Language;
                 IReadOnlyList<PushDeviceKind> kinds = [.. target.Devices.Select(x => x.Device.Kind).Distinct().Order()];
-                return succeeded.Contains(target.RecipientId)
-                    ? new CampaignRecipientResult(campaign.Id, target.RecipientId, RecipientOutcome.Sent, null, null, at, language, kinds)
-                    : new CampaignRecipientResult(
-                        campaign.Id,
-                        target.RecipientId,
-                        RecipientOutcome.Failed,
-                        null,
-                        firstError.GetValueOrDefault(target.RecipientId, "No delivery was reported."),
-                        at,
-                        language,
-                        kinds);
+                if (succeeded.Contains(target.RecipientId))
+                {
+                    return new CampaignRecipientResult(campaign.Id, target.RecipientId, RecipientOutcome.Sent, null, null, at, language, kinds);
+                }
+
+                var error = firstError.GetValueOrDefault(target.RecipientId);
+                return new CampaignRecipientResult(
+                    campaign.Id,
+                    target.RecipientId,
+                    RecipientOutcome.Failed,
+                    null,
+                    error is null ? "No delivery was reported." : $"{error.Category}: {error.Message}",
+                    at,
+                    language,
+                    kinds,
+                    error?.Category ?? PushErrorCategory.Unknown);
             }),
         ];
     }
-
-    private static string Describe(PushError? error) =>
-        error is null ? "Unknown error." : $"{error.Category}: {error.Message}";
 }

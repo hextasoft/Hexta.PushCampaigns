@@ -83,11 +83,16 @@ public sealed record AudienceScope(PushSenderKind Kind, string? TenantId)
 /// <param name="TenantId">The tenant the person belongs to, or null.</param>
 /// <param name="Language">The person's language as the application knows it, or null.</param>
 /// <param name="Facts">Dimension key → value, for example state=33 or plan=gold. Dates in ISO 8601.</param>
+/// <param name="TimeZone">
+/// The person's time zone as the application knows it (an IANA id such as "Asia/Dubai"), or null. Quiet hours follow
+/// the person's own clock: their preference, then this, then their device's, then <see cref="CampaignOptions.TimeZone"/>.
+/// </param>
 public sealed record PushRecipient(
     string RecipientId,
     string? TenantId,
     string? Language,
-    IReadOnlyDictionary<string, string?> Facts);
+    IReadOnlyDictionary<string, string?> Facts,
+    string? TimeZone = null);
 
 /// <summary>A value to pick in the editor.</summary>
 /// <param name="Value">The value stored in conditions and compared with facts.</param>
@@ -102,6 +107,7 @@ public sealed record PushOption(string Value, string Label);
 /// <param name="Language">The device's or browser's language when it registered, or null.</param>
 /// <param name="RegisteredAt">When it registered or was last refreshed (last seen).</param>
 /// <param name="Failures">Campaign sends to this device that failed in a row; a successful send resets it. Kept by the store.</param>
+/// <param name="TimeZone">The device's or browser's time zone (IANA id) when it registered, or null.</param>
 public sealed record PushDevice(
     AudienceScope Scope,
     string RecipientId,
@@ -109,7 +115,8 @@ public sealed record PushDevice(
     PushDeviceKind Kind,
     string? Language,
     DateTimeOffset RegisteredAt,
-    int Failures = 0);
+    int Failures = 0,
+    string? TimeZone = null);
 
 /// <summary>A person's choices about campaign pushes.</summary>
 /// <param name="Scope">Users, or a tenant's customers.</param>
@@ -118,7 +125,8 @@ public sealed record PushDevice(
 /// True: yes to offers. False: no. Null: not chosen — allowed for senders that don't require opt-in.
 /// </param>
 /// <param name="Language">The language the person picked, or null to follow the device.</param>
-public sealed record PushPreference(AudienceScope Scope, string RecipientId, bool? OffersEnabled, string? Language);
+/// <param name="TimeZone">The time zone the person picked (IANA id, for quiet hours), or null to follow the device.</param>
+public sealed record PushPreference(AudienceScope Scope, string RecipientId, bool? OffersEnabled, string? Language, string? TimeZone = null);
 
 /// <summary>How a <see cref="DimensionType.DaysAgo"/> condition compares.</summary>
 public enum DaysComparison
@@ -161,12 +169,26 @@ public sealed record PushAudienceHint(IReadOnlyList<AudienceCondition> Condition
 /// <param name="Language">The language code.</param>
 /// <param name="Title">The title.</param>
 /// <param name="Body">The text.</param>
-/// <param name="ImageUrl">A picture, https, or null.</param>
+/// <param name="ImageUrl">A picture as an https address, or null. <paramref name="ImageKey"/> is preferred.</param>
 /// <param name="Link">
 /// Where a tap goes: the key of a configured link (<see cref="CampaignOptions.Links"/>, for example "plan"), an https
 /// address, or null.
 /// </param>
-public sealed record CampaignContent(string Language, string Title, string Body, Uri? ImageUrl = null, string? Link = null);
+/// <param name="ImageKey">
+/// A picture uploaded to the application's <see cref="IPushImageStore"/>, by its key; the address is asked of the
+/// store when the campaign goes out (so signed addresses are fresh). Wins over <paramref name="ImageUrl"/>.
+/// </param>
+/// <param name="DarkImageKey">The picture for phones in dark mode, by key, or null to use the light one.</param>
+/// <param name="DarkImageUrl">The picture for dark mode as an https address, or null.</param>
+public sealed record CampaignContent(
+    string Language,
+    string Title,
+    string Body,
+    Uri? ImageUrl = null,
+    string? Link = null,
+    string? ImageKey = null,
+    string? DarkImageKey = null,
+    Uri? DarkImageUrl = null);
 
 /// <summary>Where a campaign is in its life.</summary>
 public enum CampaignStatus
@@ -223,6 +245,12 @@ public sealed record PushCampaign
     /// <summary>When it was created.</summary>
     public required DateTimeOffset CreatedAt { get; init; }
 
+    /// <summary>The person who created it (<see cref="PushSender.UserId"/> at the time), or null.</summary>
+    public string? CreatedBy { get; init; }
+
+    /// <summary>The person who last scheduled it, or null.</summary>
+    public string? ScheduledBy { get; init; }
+
     /// <summary>When it finished going out.</summary>
     public DateTimeOffset? SentAt { get; init; }
 
@@ -235,6 +263,15 @@ public sealed record PushCampaign
 
     /// <summary>The dispatcher run holding <see cref="LockedUntil"/>. Set by the store.</summary>
     public Guid? LeaseId { get; init; }
+
+    /// <summary>Recipients who matched the audience when it went out (set by the dispatcher), for "n of N" progress.</summary>
+    public int? Targeted { get; init; }
+
+    /// <summary>
+    /// The counts kept after the per-recipient rows were removed (<see cref="RetentionOptions.ResultsDays"/>); null
+    /// while the rows are kept.
+    /// </summary>
+    public CampaignTotals? ArchivedTotals { get; init; }
 }
 
 /// <summary>What the person writing a campaign gives: everything except its schedule.</summary>
@@ -280,6 +317,9 @@ public enum SkipReason
 
     /// <summary>No device of a kind the campaign reaches.</summary>
     NoDevice = 4,
+
+    /// <summary>Devices of a reached kind, but none in a language the campaign's Language condition allows.</summary>
+    NoLanguage = 5,
 }
 
 /// <summary>The result of a campaign for one recipient.</summary>
@@ -291,6 +331,7 @@ public enum SkipReason
 /// <param name="At">When.</param>
 /// <param name="Language">The language it went in (sent and failed results), or null.</param>
 /// <param name="DeviceKinds">The kinds of device it went to (sent and failed results), or null.</param>
+/// <param name="FailureCategory">Why it failed (the provider's error category), for failed results.</param>
 public sealed record CampaignRecipientResult(
     Guid CampaignId,
     string RecipientId,
@@ -299,14 +340,16 @@ public sealed record CampaignRecipientResult(
     string? Error,
     DateTimeOffset At,
     string? Language = null,
-    IReadOnlyList<PushDeviceKind>? DeviceKinds = null);
+    IReadOnlyList<PushDeviceKind>? DeviceKinds = null,
+    PushErrorCategory? FailureCategory = null);
 
 /// <summary>Counts for one campaign, for lists.</summary>
 /// <param name="Sent">Recipients sent to.</param>
 /// <param name="Failed">Recipients every device failed for.</param>
 /// <param name="Skipped">Recipients skipped.</param>
 /// <param name="Opened">Recipients who opened it.</param>
-public sealed record CampaignTotals(int Sent, int Failed, int Skipped, int Opened);
+/// <param name="Delivered">Recipients whose device confirmed it arrived (opening counts as arrived).</param>
+public sealed record CampaignTotals(int Sent, int Failed, int Skipped, int Opened, int Delivered = 0);
 
 /// <summary>One page of a sender's campaigns.</summary>
 /// <param name="Items">The campaigns on the page, newest first.</param>
@@ -326,6 +369,9 @@ public enum CampaignEventKind
 
     /// <summary>They did what it asked (the application reports it, with a name).</summary>
     Action = 1,
+
+    /// <summary>Their device confirmed it arrived (best effort: see the delivery receipt in the HTTP API).</summary>
+    Delivered = 2,
 }
 
 /// <summary>Something a recipient did with a campaign.</summary>
@@ -342,30 +388,39 @@ public sealed record CampaignEvent(Guid CampaignId, string RecipientId, Campaign
 /// <param name="Skipped">Recipients skipped, by reason.</param>
 /// <param name="Opened">Recipients who opened it (each counted once).</param>
 /// <param name="Actions">Recipients who did each action (each counted once per action).</param>
+/// <param name="Delivered">Recipients whose device confirmed it arrived; opening counts as arrived.</param>
+/// <param name="FailedBy">Failed recipients by the provider's error category.</param>
+/// <param name="Targeted">Recipients who matched the audience: sent, failed and skipped.</param>
 public sealed record CampaignSummary(
     int Sent,
     int Failed,
     IReadOnlyDictionary<SkipReason, int> Skipped,
     int Opened,
-    IReadOnlyDictionary<string, int> Actions);
+    IReadOnlyDictionary<string, int> Actions,
+    int Delivered = 0,
+    IReadOnlyDictionary<PushErrorCategory, int>? FailedBy = null,
+    int Targeted = 0);
 
 /// <summary>Counts for one part of a campaign's results: a language, a device kind or a day.</summary>
 /// <param name="Key">The language code, the device kind ("android", "ios", "browser") or the day ("yyyy-MM-dd").</param>
 /// <param name="Sent">Recipients sent to.</param>
 /// <param name="Failed">Recipients every device failed for.</param>
 /// <param name="Opened">Recipients who opened it (by day: the day they opened it).</param>
-public sealed record CampaignBreakdown(string Key, int Sent, int Failed, int Opened);
+/// <param name="Delivered">Recipients whose device confirmed it arrived (opening counts as arrived).</param>
+public sealed record CampaignBreakdown(string Key, int Sent, int Failed, int Opened, int Delivered = 0);
 
 /// <summary>How a campaign did, in all and in parts.</summary>
 /// <param name="Totals">The whole campaign.</param>
 /// <param name="ByLanguage">By the language people were sent.</param>
 /// <param name="ByDevice">By kind of device (a person with two kinds counts in both).</param>
-/// <param name="ByDay">By day in the configured time zone: sends by the day sent, opens by the day opened.</param>
+/// <param name="ByDay">By day in the default time zone ("yyyy-MM-dd"): sends by the time sent, opens and deliveries by the time reported.</param>
+/// <param name="ByHour">The same by hour ("yyyy-MM-dd HH:00").</param>
 public sealed record CampaignReport(
     CampaignSummary Totals,
     IReadOnlyList<CampaignBreakdown> ByLanguage,
     IReadOnlyList<CampaignBreakdown> ByDevice,
-    IReadOnlyList<CampaignBreakdown> ByDay);
+    IReadOnlyList<CampaignBreakdown> ByDay,
+    IReadOnlyList<CampaignBreakdown> ByHour);
 
 /// <summary>How many a campaign would reach now.</summary>
 /// <param name="People">Recipients it would be sent to.</param>
@@ -456,8 +511,11 @@ public static class CampaignDataKeys
     /// <summary>The text in the recipient's language.</summary>
     public const string Body = "body";
 
-    /// <summary>The picture's https address; left out when there is none.</summary>
+    /// <summary>The picture's https address (light mode; the dark one when only that exists); left out when there is none.</summary>
     public const string Image = "image";
+
+    /// <summary>The picture for dark mode (https); left out when there is no picture. Falls back to the light one.</summary>
+    public const string ImageDark = "imageDark";
 
     /// <summary>
     /// Where a tap goes: a configured link key (for example "plan"; the app maps it to its own page) or an https

@@ -14,10 +14,12 @@ public sealed class DispatcherTests
         var draft = await harness.Service.CreateDraftAsync(Platform, "Night", Text(), [], Ct);
 
         var scheduled = await harness.Service.ScheduleAsync(Platform, draft.Id, new DateTimeOffset(2026, 12, 2, 22, 0, 0, India), Ct);
-        Assert.Equal(new DateTimeOffset(2026, 12, 3, 9, 0, 0, India), scheduled.NotBefore);
+        Assert.Null(scheduled.NotBefore);
 
         harness.Time.Now = new DateTimeOffset(2026, 12, 2, 23, 0, 0, India);
-        Assert.Empty((await harness.Dispatcher.DispatchDueAsync(Ct)).Sent);
+        var held = await harness.Dispatcher.DispatchDueAsync(Ct);
+        Assert.Empty(held.Sent);
+        Assert.Equal(new DateTimeOffset(2026, 12, 3, 9, 0, 0, India), Assert.Single(held.Deferred).NotBefore);
 
         harness.Time.Now = new DateTimeOffset(2026, 12, 3, 9, 0, 0, India);
         Assert.Single((await harness.Dispatcher.DispatchDueAsync(Ct)).Sent);
@@ -126,7 +128,7 @@ public sealed class DispatcherTests
         Assert.Equal(PushPriority.High, sent.Priority);
         Assert.Equal(id, sent.CollapseKey);
         Assert.Equal(
-            ["body", "campaignId", "channel", "image", "link", "openToken", "title"],
+            ["body", "campaignId", "channel", "image", "imageDark", "link", "openToken", "title"],
             sent.Data.Keys.Order(StringComparer.Ordinal));
         Assert.Equal(id, sent.Data[CampaignDataKeys.CampaignId]);
         Assert.Equal("Diwali", sent.Data[CampaignDataKeys.Title]);
@@ -331,7 +333,7 @@ public sealed class DispatcherTests
     {
         var harness = new Harness();
         await harness.AddAsync("u1");
-        harness.Push.Handler = token => PushDelivery.Failure(token, new PushError(PushErrorCategory.ProviderUnavailable, "Busy"));
+        harness.Push.Handler = token => PushDelivery.Failure(token, new PushError(PushErrorCategory.ProviderRejected, "Rejected"));
         await harness.ScheduleNowAsync(Platform);
         await harness.Dispatcher.DispatchDueAsync(Ct);
         await harness.ScheduleNowAsync(Platform);

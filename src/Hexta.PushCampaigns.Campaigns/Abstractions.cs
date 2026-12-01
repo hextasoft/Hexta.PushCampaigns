@@ -29,6 +29,17 @@ public interface IPushAudienceSource
     IAsyncEnumerable<PushRecipient> GetRecipientsAsync(PushSender sender, PushAudienceHint hint, CancellationToken cancellationToken) =>
         GetRecipientsAsync(sender, cancellationToken);
 
+    /// <summary>
+    /// Names to show for recipients in a campaign's delivery report (for example "Meena Stores" or a customer
+    /// number), never tokens. The default returns none, and the report shows the recipient ids.
+    /// </summary>
+    /// <param name="sender">The sender reading the report.</param>
+    /// <param name="recipientIds">The recipients on the page.</param>
+    /// <param name="cancellationToken">Cancels the read.</param>
+    /// <returns>Recipient id → display name, for those the application wants to name.</returns>
+    Task<IReadOnlyDictionary<string, string>> GetDisplayNamesAsync(PushSender sender, IReadOnlyCollection<string> recipientIds, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyDictionary<string, string>>(new Dictionary<string, string>());
+
     /// <summary>The values to offer for a dimension whose options come from the application ("FromProduct").</summary>
     /// <param name="dimensionKey">The dimension.</param>
     /// <param name="sender">The sender using the editor.</param>
@@ -121,6 +132,33 @@ public interface IPushCampaignStore
     /// <returns>True when it was marked sent.</returns>
     Task<bool> CompleteSendAsync(Guid id, Guid leaseId, DateTimeOffset sentAt, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// Gives a sending campaign back to the schedule until a time, releasing the lease: some recipients are in their
+    /// quiet hours and get it when their window ends. False when it is no longer sending under this lease.
+    /// </summary>
+    /// <param name="id">The campaign.</param>
+    /// <param name="leaseId">The dispatcher run holding it.</param>
+    /// <param name="notBefore">When the next recipients' quiet hours end.</param>
+    /// <param name="cancellationToken">Cancels the write.</param>
+    /// <returns>True when it was released.</returns>
+    Task<bool> ReleaseLeaseAsync(Guid id, Guid leaseId, DateTimeOffset notBefore, CancellationToken cancellationToken);
+
+    /// <summary>Records how many recipients matched a campaign's audience when it went out (for "n of N").</summary>
+    /// <param name="id">The campaign.</param>
+    /// <param name="targeted">Recipients sent to, held for quiet hours, failed or skipped.</param>
+    /// <param name="cancellationToken">Cancels the write.</param>
+    /// <returns>A task.</returns>
+    Task SetTargetedAsync(Guid id, int targeted, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Removes the per-recipient results and the events of campaigns sent before a time, after keeping their totals
+    /// in <see cref="PushCampaign.ArchivedTotals"/>. Send history newer than 7 days is never needed by then.
+    /// </summary>
+    /// <param name="sentBefore">Campaigns sent before this time.</param>
+    /// <param name="cancellationToken">Cancels the work.</param>
+    /// <returns>How many campaigns were archived.</returns>
+    Task<int> ArchiveResultsAsync(DateTimeOffset sentBefore, CancellationToken cancellationToken);
+
     /// <summary>Holds a scheduled campaign until a time (quiet hours); false when it is no longer scheduled.</summary>
     /// <param name="id">The campaign.</param>
     /// <param name="notBefore">The earliest time it may go.</param>
@@ -141,20 +179,25 @@ public interface IPushCampaignStore
     /// <returns>A task.</returns>
     Task RemoveDeviceAsync(AudienceScope scope, string token, CancellationToken cancellationToken);
 
-    /// <summary>The devices of some recipients in a scope.</summary>
+    /// <summary>The active devices of some recipients in a scope (inactive ones, no longer registered, are left out).</summary>
     /// <param name="scope">The scope.</param>
     /// <param name="recipientIds">The recipients.</param>
     /// <param name="cancellationToken">Cancels the read.</param>
     /// <returns>Their devices.</returns>
     Task<IReadOnlyList<PushDevice>> GetDevicesAsync(AudienceScope scope, IReadOnlyCollection<string> recipientIds, CancellationToken cancellationToken);
 
-    /// <summary>Counts failed campaign sends per device (one more for each failed token, back to 0 for each succeeded one).</summary>
+    /// <summary>
+    /// Keeps device health after a send: a succeeded token goes back to 0 failures (and is active); a failed one gets
+    /// one more failure; a not-registered one is marked inactive (kept for the record, never sent to, until it
+    /// registers again).
+    /// </summary>
     /// <param name="scope">The scope.</param>
     /// <param name="succeededTokens">Tokens a send reached.</param>
-    /// <param name="failedTokens">Tokens a send failed for (not removed ones).</param>
+    /// <param name="failedTokens">Tokens a send failed for with a lasting error (passing errors are not counted).</param>
+    /// <param name="unregisteredTokens">Tokens the provider says are no longer registered.</param>
     /// <param name="cancellationToken">Cancels the write.</param>
     /// <returns>A task.</returns>
-    Task RecordDeviceOutcomesAsync(AudienceScope scope, IReadOnlyCollection<string> succeededTokens, IReadOnlyCollection<string> failedTokens, CancellationToken cancellationToken);
+    Task RecordDeviceOutcomesAsync(AudienceScope scope, IReadOnlyCollection<string> succeededTokens, IReadOnlyCollection<string> failedTokens, IReadOnlyCollection<string> unregisteredTokens, CancellationToken cancellationToken);
 
     /// <summary>Recipients' preferences in a scope (those with none are left out).</summary>
     /// <param name="scope">The scope.</param>
@@ -203,13 +246,17 @@ public interface IPushCampaignStore
     /// <returns>The page and the total.</returns>
     Task<CampaignResultPage> GetResultPageAsync(Guid campaignId, RecipientOutcome? outcome, int skip, int take, CancellationToken cancellationToken);
 
-    /// <summary>Counts for several campaigns (campaigns with nothing recorded are left out).</summary>
+    /// <summary>
+    /// Counts for several campaigns, from the per-recipient rows or, once archived, from
+    /// <see cref="PushCampaign.ArchivedTotals"/>. Campaigns with nothing recorded are left out. Delivered counts
+    /// recipients who confirmed arrival or opened it.
+    /// </summary>
     /// <param name="campaignIds">The campaigns.</param>
     /// <param name="cancellationToken">Cancels the read.</param>
     /// <returns>Campaign id → counts.</returns>
     Task<IReadOnlyDictionary<Guid, CampaignTotals>> GetTotalsAsync(IReadOnlyCollection<Guid> campaignIds, CancellationToken cancellationToken);
 
-    /// <summary>Records an event.</summary>
+    /// <summary>Records an event. Delivered events are kept once per campaign and recipient: repeats are ignored.</summary>
     /// <param name="campaignEvent">The event.</param>
     /// <param name="cancellationToken">Cancels the write.</param>
     /// <returns>A task.</returns>
@@ -349,6 +396,19 @@ public interface IPushCampaignService
     /// <exception cref="CampaignValidationException">Not this sender's campaign, or no person on the sender.</exception>
     Task<PushSendResult> TestSendAsync(PushSender sender, Guid id, CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Sends a campaign to chosen people in the sender's audience (at most 20, for example colleagues checking a
+    /// translation), each in their language (personalisation words get their fallback). Never recorded and never counted towards
+    /// caps; quiet hours and opt-outs don't apply: they were picked by name.
+    /// </summary>
+    /// <param name="sender">The sender (must own the campaign).</param>
+    /// <param name="id">The campaign.</param>
+    /// <param name="recipientIds">The people, as the application identifies them in the sender's audience.</param>
+    /// <param name="cancellationToken">Cancels the send.</param>
+    /// <returns>The provider's result; rejected when none of them has a device.</returns>
+    /// <exception cref="CampaignValidationException">Not this sender's campaign, or no people or more than 20.</exception>
+    Task<PushSendResult> TestSendAsync(PushSender sender, Guid id, IReadOnlyList<string> recipientIds, CancellationToken cancellationToken = default);
+
     /// <summary>How a campaign did.</summary>
     /// <param name="sender">The sender (must own the campaign).</param>
     /// <param name="id">The campaign.</param>
@@ -396,6 +456,14 @@ public interface IPushCampaignDispatcher
     /// <param name="cancellationToken">Cancels the run.</param>
     /// <returns>What went out and what waits.</returns>
     Task<DispatchReport> DispatchDueAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Archives the per-recipient results of campaigns sent more than <see cref="RetentionOptions.ResultsDays"/> ago
+    /// (their totals stay). The endpoints package's background service calls it once a day.
+    /// </summary>
+    /// <param name="cancellationToken">Cancels the work.</param>
+    /// <returns>How many campaigns were archived.</returns>
+    Task<int> ArchiveOldResultsAsync(CancellationToken cancellationToken = default);
 }
 
 /// <summary>Devices and preferences, as reported by apps and browsers.</summary>
@@ -411,6 +479,17 @@ public interface IPushAudienceRegistry
     /// <returns>A task.</returns>
     Task RegisterDeviceAsync(AudienceScope scope, string recipientId, string token, PushDeviceKind kind, string? language, CancellationToken cancellationToken = default);
 
+    /// <summary>Adds or refreshes a device, with its time zone for quiet hours.</summary>
+    /// <param name="scope">Users, or a tenant's customers.</param>
+    /// <param name="recipientId">Whose device.</param>
+    /// <param name="token">The provider token (for a browser, the Web Push subscription as JSON).</param>
+    /// <param name="kind">Android, iPhone or browser.</param>
+    /// <param name="language">The device or browser language, or null.</param>
+    /// <param name="timeZone">The device's IANA time zone, or null. One this machine doesn't know is ignored.</param>
+    /// <param name="cancellationToken">Cancels the write.</param>
+    /// <returns>A task.</returns>
+    Task RegisterDeviceAsync(AudienceScope scope, string recipientId, string token, PushDeviceKind kind, string? language, string? timeZone, CancellationToken cancellationToken = default);
+
     /// <summary>Forgets a device (signed out, or the browser unsubscribed).</summary>
     /// <param name="scope">The scope.</param>
     /// <param name="token">The token.</param>
@@ -422,7 +501,7 @@ public interface IPushAudienceRegistry
     /// <param name="preference">The choices.</param>
     /// <param name="cancellationToken">Cancels the write.</param>
     /// <returns>A task.</returns>
-    /// <exception cref="CampaignValidationException">The language is not a configured one.</exception>
+    /// <exception cref="CampaignValidationException">The language is not a configured one, or the time zone is unknown.</exception>
     Task SetPreferenceAsync(PushPreference preference, CancellationToken cancellationToken = default);
 
     /// <summary>A person's choices, or null when they never made any.</summary>
@@ -453,6 +532,18 @@ public interface IPushCampaignEvents
     /// <returns>False when the token is not valid, has expired, names another campaign, or the campaign doesn't exist.</returns>
     Task<bool> ReportOpenedByTokenAsync(string openToken, Guid? campaignId = null, CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Records that a push arrived on the recipient's device (a delivery receipt from the app or service worker),
+    /// authorised by the same token as opens. Recorded once per recipient: repeats return true and add nothing.
+    /// Best effort: iPhones report only for pushes with a picture (the notification service extension runs only
+    /// for those), and apps that are force-stopped report nothing.
+    /// </summary>
+    /// <param name="openToken">The token from the push data.</param>
+    /// <param name="campaignId">The campaign the app says it is (must match the token), or null.</param>
+    /// <param name="cancellationToken">Cancels the write.</param>
+    /// <returns>False when the token is not valid, has expired, names another campaign, or the campaign doesn't exist.</returns>
+    Task<bool> ReportDeliveredByTokenAsync(string openToken, Guid? campaignId = null, CancellationToken cancellationToken = default);
+
     /// <summary>Records that a recipient did a campaign's action, such as "theme-picked" or "plan-paid".</summary>
     /// <param name="campaignId">The campaign.</param>
     /// <param name="recipientId">The recipient.</param>
@@ -460,4 +551,61 @@ public interface IPushCampaignEvents
     /// <param name="cancellationToken">Cancels the write.</param>
     /// <returns>False when the campaign doesn't exist.</returns>
     Task<bool> ReportActionAsync(Guid campaignId, string recipientId, string action, CancellationToken cancellationToken = default);
+}
+
+/// <summary>A picture being uploaded, already checked against <see cref="ImageOptions"/>.</summary>
+/// <param name="Content">The bytes (read once).</param>
+/// <param name="ContentType">"image/jpeg", "image/png" or "image/webp", from the file's signature.</param>
+/// <param name="Extension">".jpg", ".png" or ".webp".</param>
+/// <param name="Length">The size in bytes.</param>
+/// <param name="Width">The width in pixels, from the file's header.</param>
+/// <param name="Height">The height in pixels, from the file's header.</param>
+/// <param name="Sender">Who uploads it (a tenant's pictures can be kept apart).</param>
+public sealed record PushImageUpload(Stream Content, string ContentType, string Extension, long Length, int Width, int Height, PushSender Sender);
+
+/// <summary>
+/// Where campaign pictures are kept (the application's object storage, for example Cloudflare R2 or Amazon S3).
+/// Campaigns keep the key, not an address; the address is asked for when a campaign goes out, so a signed address
+/// can be made fresh then (make it valid well beyond the sending window: days, not hours). Pictures must be served
+/// over https.
+/// </summary>
+public interface IPushImageStore
+{
+    /// <summary>Keeps a picture and returns its key. Keys must be unique per upload (a GUID or the content's hash), never made from campaign text.</summary>
+    /// <param name="upload">The picture.</param>
+    /// <param name="cancellationToken">Cancels the upload.</param>
+    /// <returns>The key, at most 200 characters of letters, digits and <c>/ _ - .</c>.</returns>
+    Task<string> SaveAsync(PushImageUpload upload, CancellationToken cancellationToken);
+
+    /// <summary>The https address phones and browsers download the picture from.</summary>
+    /// <param name="key">The key <see cref="SaveAsync"/> returned.</param>
+    /// <param name="cancellationToken">Cancels the work.</param>
+    /// <returns>An absolute https address.</returns>
+    Task<Uri> GetUrlAsync(string key, CancellationToken cancellationToken);
+}
+
+/// <summary>A picture's bytes with what is known about them.</summary>
+/// <param name="Content">The bytes.</param>
+/// <param name="ContentType">"image/jpeg", "image/png" or "image/webp".</param>
+/// <param name="Width">The width in pixels.</param>
+/// <param name="Height">The height in pixels.</param>
+public sealed record PushImageFile(byte[] Content, string ContentType, int Width, int Height);
+
+/// <summary>
+/// Optional server-side picture processing for uploads (resize, re-encode), for example the
+/// Hexta.PushCampaigns.Images.SkiaSharp package. Without one, uploads are only checked; with one, every upload is
+/// processed and then checked again.
+/// </summary>
+public interface IPushImageProcessor
+{
+    /// <summary>
+    /// Processes an uploaded picture, normally to exactly <see cref="ImageOptions.TargetWidth"/> ×
+    /// <see cref="ImageOptions.TargetHeight"/> within <see cref="ImageOptions.MaxBytes"/>.
+    /// </summary>
+    /// <param name="image">The upload, its type and size already read from its header.</param>
+    /// <param name="options">The picture limits.</param>
+    /// <param name="cancellationToken">Cancels the work.</param>
+    /// <returns>The processed picture.</returns>
+    /// <exception cref="CampaignValidationException">The picture can't be read or processed.</exception>
+    Task<PushImageFile> ProcessAsync(PushImageFile image, ImageOptions options, CancellationToken cancellationToken);
 }

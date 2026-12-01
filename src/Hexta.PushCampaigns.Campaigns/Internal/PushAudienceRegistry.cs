@@ -14,7 +14,10 @@ internal sealed class PushAudienceRegistry : IPushAudienceRegistry
         _time = time;
     }
 
-    public Task RegisterDeviceAsync(AudienceScope scope, string recipientId, string token, PushDeviceKind kind, string? language, CancellationToken cancellationToken = default)
+    public Task RegisterDeviceAsync(AudienceScope scope, string recipientId, string token, PushDeviceKind kind, string? language, CancellationToken cancellationToken = default) =>
+        RegisterDeviceAsync(scope, recipientId, token, kind, language, null, cancellationToken);
+
+    public Task RegisterDeviceAsync(AudienceScope scope, string recipientId, string token, PushDeviceKind kind, string? language, string? timeZone, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(scope);
         ArgumentException.ThrowIfNullOrEmpty(recipientId);
@@ -24,7 +27,9 @@ internal sealed class PushAudienceRegistry : IPushAudienceRegistry
             throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unknown device kind.");
         }
 
-        var device = new PushDevice(scope, recipientId, token, kind, string.IsNullOrWhiteSpace(language) ? null : language.Trim(), _time.GetUtcNow());
+        // A zone this machine doesn't know is dropped rather than failing the app's registration.
+        var zone = !string.IsNullOrWhiteSpace(timeZone) && TimeZones.TryFind(timeZone.Trim(), out _) ? timeZone.Trim() : null;
+        var device = new PushDevice(scope, recipientId, token, kind, string.IsNullOrWhiteSpace(language) ? null : language.Trim(), _time.GetUtcNow(), 0, zone);
         return _store.UpsertDeviceAsync(device, cancellationToken);
     }
 
@@ -48,7 +53,17 @@ internal sealed class PushAudienceRegistry : IPushAudienceRegistry
                 ?? throw new CampaignValidationException($"\"{preference.Language}\" is not one of the configured languages.");
         }
 
-        return _store.SetPreferenceAsync(preference with { Language = language }, cancellationToken);
+        string? timeZone = null;
+        if (!string.IsNullOrWhiteSpace(preference.TimeZone))
+        {
+            timeZone = preference.TimeZone.Trim();
+            if (!TimeZones.TryFind(timeZone, out _))
+            {
+                throw new CampaignValidationException($"\"{timeZone}\" is not a time zone (use an IANA id such as \"Asia/Dubai\").");
+            }
+        }
+
+        return _store.SetPreferenceAsync(preference with { Language = language, TimeZone = timeZone }, cancellationToken);
     }
 
     public async Task<PushPreference?> GetPreferenceAsync(AudienceScope scope, string recipientId, CancellationToken cancellationToken = default)
@@ -78,7 +93,13 @@ internal sealed class PushCampaignEvents : IPushCampaignEvents
     public Task<bool> ReportOpenedAsync(Guid campaignId, string recipientId, CancellationToken cancellationToken = default) =>
         AddAsync(campaignId, recipientId, CampaignEventKind.Opened, null, cancellationToken);
 
-    public Task<bool> ReportOpenedByTokenAsync(string openToken, Guid? campaignId = null, CancellationToken cancellationToken = default)
+    public Task<bool> ReportOpenedByTokenAsync(string openToken, Guid? campaignId = null, CancellationToken cancellationToken = default) =>
+        AddByTokenAsync(openToken, campaignId, CampaignEventKind.Opened, cancellationToken);
+
+    public Task<bool> ReportDeliveredByTokenAsync(string openToken, Guid? campaignId = null, CancellationToken cancellationToken = default) =>
+        AddByTokenAsync(openToken, campaignId, CampaignEventKind.Delivered, cancellationToken);
+
+    private Task<bool> AddByTokenAsync(string openToken, Guid? campaignId, CampaignEventKind kind, CancellationToken cancellationToken)
     {
         if (!_engine.OpenTokens.TryRead(openToken, _time.GetUtcNow(), out var tokenCampaign, out var recipientId)
             || (campaignId is { } claimed && claimed != tokenCampaign)
@@ -87,7 +108,7 @@ internal sealed class PushCampaignEvents : IPushCampaignEvents
             return Task.FromResult(false);
         }
 
-        return AddAsync(tokenCampaign, recipientId, CampaignEventKind.Opened, null, cancellationToken);
+        return AddAsync(tokenCampaign, recipientId, kind, null, cancellationToken);
     }
 
     public Task<bool> ReportActionAsync(Guid campaignId, string recipientId, string action, CancellationToken cancellationToken = default)

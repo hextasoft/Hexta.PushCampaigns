@@ -29,26 +29,21 @@ internal sealed class LanguageChooser
             return null;
         }
 
-        var trimmed = language.Trim();
-        foreach (var configured in _languages)
+        // BCP 47 lookup: the exact tag, then shorter forms of it ("zh-Hans-CN" → "zh-Hans" → "zh"), ignoring case.
+        // Device languages sometimes come with '_' ("ta_IN").
+        var candidate = language.Trim().Replace('_', '-');
+        while (candidate.Length > 0)
         {
-            if (string.Equals(configured.Code, trimmed, StringComparison.OrdinalIgnoreCase))
-            {
-                return configured.Code;
-            }
-        }
-
-        var separator = trimmed.IndexOfAny(['-', '_']);
-        if (separator > 0)
-        {
-            var primary = trimmed[..separator];
             foreach (var configured in _languages)
             {
-                if (string.Equals(configured.Code, primary, StringComparison.OrdinalIgnoreCase))
+                if (string.Equals(configured.Code, candidate, StringComparison.OrdinalIgnoreCase))
                 {
                     return configured.Code;
                 }
             }
+
+            var separator = candidate.LastIndexOf('-');
+            candidate = separator > 0 ? candidate[..separator] : string.Empty;
         }
 
         return null;

@@ -9,10 +9,14 @@ public sealed class CampaignOptions
     /// <summary>The default configuration section name: "PushCampaigns:Campaigns".</summary>
     public const string SectionName = "PushCampaigns:Campaigns";
 
-    /// <summary>The time zone for schedules and quiet hours: an IANA or Windows id. Default "Asia/Kolkata".</summary>
+    /// <summary>
+    /// The default time zone (an IANA or Windows id; default "Asia/Kolkata"): quiet hours follow each recipient's own
+    /// time zone (their preference, the application's <see cref="PushRecipient.TimeZone"/>, then their device's), and
+    /// this one when none is known. Results by day are counted in it too.
+    /// </summary>
     public string TimeZone { get; set; } = "Asia/Kolkata";
 
-    /// <summary>When campaign pushes are never sent. Default 21:00 to 09:00.</summary>
+    /// <summary>When campaign pushes are never sent, on each recipient's own clock. Default 21:00 to 09:00.</summary>
     public QuietHoursOptions QuietHours { get; set; } = new();
 
     /// <summary>The most campaign pushes one person gets in 7 days, across all senders. 1 to 50; default 2.</summary>
@@ -27,7 +31,7 @@ public sealed class CampaignOptions
     /// <summary>Picture limits.</summary>
     public ImageOptions Image { get; set; } = new();
 
-    /// <summary>Text limits.</summary>
+    /// <summary>Text limits, in characters as people see them.</summary>
     public TextOptions Text { get; set; } = new();
 
     /// <summary>The Android notification channel campaign pushes use.</summary>
@@ -60,6 +64,22 @@ public sealed class CampaignOptions
     /// <summary>The HTTP endpoints and open tokens.</summary>
     public EndpointOptions Endpoints { get; set; } = new();
 
+    /// <summary>
+    /// Words in a campaign's text replaced per recipient, written as <c>{FirstName}</c>. Default (none configured): FirstName from the
+    /// fact "firstName", "there" when the person has none. A word in braces that is not configured is refused.
+    /// </summary>
+    public IList<PersonalisationOptions> Personalisation { get; set; } = [];
+
+    /// <summary>The personalisation words in effect: <see cref="Personalisation"/>, or FirstName alone when none are configured.</summary>
+    public IReadOnlyList<PersonalisationOptions> EffectivePersonalisation =>
+        Personalisation.Count > 0 ? [.. Personalisation] : [new PersonalisationOptions()];
+
+    /// <summary>
+    /// Scheduling a campaign that reaches more people than this needs an explicit confirmation in the endpoints (the
+    /// editor shows the count first). 0 to 10,000,000; default 1,000; 0 asks every time.
+    /// </summary>
+    public int ConfirmAudienceAbove { get; set; } = 1_000;
+
     /// <summary>Background sending.</summary>
     public DispatcherOptions Dispatcher { get; set; } = new();
 
@@ -68,7 +88,10 @@ public sealed class CampaignOptions
         Languages.Count > 0 ? [.. Languages] : [new LanguageOptions { Code = "en", Name = "English" }];
 }
 
-/// <summary>A window, in <see cref="CampaignOptions.TimeZone"/>, when campaign pushes wait. It may cross midnight.</summary>
+/// <summary>
+/// A window when campaign pushes wait, on each recipient's own clock (see <see cref="CampaignOptions.TimeZone"/>).
+/// It may cross midnight.
+/// </summary>
 public sealed class QuietHoursOptions
 {
     /// <summary>Start of the window, "HH:mm". Default "21:00". Both empty means no quiet hours.</summary>
@@ -78,27 +101,107 @@ public sealed class QuietHoursOptions
     public string? To { get; set; } = "09:00";
 }
 
+/// <summary>Which way a language's text runs.</summary>
+public enum TextDirection
+{
+    /// <summary>Left to right (English, Tamil, Hindi, Chinese…).</summary>
+    Ltr = 0,
+
+    /// <summary>Right to left (Arabic, Persian, Hebrew, Urdu…).</summary>
+    Rtl = 1,
+}
+
 /// <summary>A language a campaign can be written in.</summary>
 public sealed class LanguageOptions
 {
-    /// <summary>The language code, for example "en", "hi" or "ta". Matched to device and person languages by prefix.</summary>
+    private static readonly HashSet<string> RtlLanguages = new(["ar", "fa", "he", "iw", "ur", "ps", "sd", "ug", "yi", "dv", "ckb"], StringComparer.OrdinalIgnoreCase);
+    private static readonly HashSet<string> RtlScripts = new(["Arab", "Hebr", "Thaa", "Syrc", "Nkoo", "Adlm", "Rohg"], StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// The language as a BCP 47 tag, for example "en", "ta", "ar", "zh-Hans", "pt-BR" or "es-419". A person's or
+    /// device's language matches the exact tag first, then shorter forms of it ("pt-BR" → "pt"), ignoring case.
+    /// </summary>
     public string Code { get; set; } = string.Empty;
 
-    /// <summary>The name shown in the editor, for example "हिन्दी".</summary>
+    /// <summary>The name shown in the editor, in the language itself, for example "हिन्दी" or "العربية".</summary>
     public string Name { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Which way its text runs, for the editor. Null (the default) works it out from <see cref="Code"/>: right to left
+    /// for Arabic, Persian, Hebrew, Urdu, Pashto, Sindhi, Uyghur, Yiddish, Dhivehi, Central Kurdish and any tag with a
+    /// right-to-left script such as "ku-Arab"; left to right otherwise.
+    /// </summary>
+    public TextDirection? Direction { get; set; }
+
+    /// <summary>The direction in effect: <see cref="Direction"/> or the one worked out from the code.</summary>
+    /// <returns>Left to right or right to left.</returns>
+    public TextDirection GetDirection()
+    {
+        if (Direction is { } direction)
+        {
+            return direction;
+        }
+
+        var parts = (Code ?? string.Empty).Split('-', '_');
+        if (parts.Skip(1).FirstOrDefault(x => x.Length == 4) is { } script)
+        {
+            return RtlScripts.Contains(script) ? TextDirection.Rtl : TextDirection.Ltr;
+        }
+
+        return RtlLanguages.Contains(parts[0]) ? TextDirection.Rtl : TextDirection.Ltr;
+    }
 }
 
-/// <summary>Picture limits.</summary>
+/// <summary>Picture limits, checked when a picture is uploaded through the endpoints.</summary>
 public sealed class ImageOptions
 {
-    /// <summary>The largest picture in bytes. 1 KiB to 5 MiB; default 1 MiB.</summary>
+    /// <summary>The largest picture in bytes. 1 KiB to 5 MiB; default 1 MiB (what the phone apps download).</summary>
     public long MaxBytes { get; set; } = 1024 * 1024;
 
     /// <summary>The width-to-height ratio the editor asks for, "W:H". Default "2:1".</summary>
     public string AspectRatio { get; set; } = "2:1";
+
+    /// <summary>
+    /// True refuses pictures whose shape is not <see cref="AspectRatio"/> (within 5%). False (the default) accepts
+    /// them with a warning, since phones crop the picture anyway.
+    /// </summary>
+    public bool EnforceAspectRatio { get; set; }
+
+    /// <summary>The narrowest picture in pixels. 1 to 4,096; default 300.</summary>
+    public int MinWidth { get; set; } = 300;
+
+    /// <summary>The widest picture in pixels. 100 to 8,192; default 2,048.</summary>
+    public int MaxWidth { get; set; } = 2048;
+
+    /// <summary>The tallest picture in pixels. 100 to 8,192; default 2,048.</summary>
+    public int MaxHeight { get; set; } = 2048;
+
+    /// <summary>
+    /// The exact size an image processor (such as Hexta.PushCampaigns.Images.SkiaSharp) makes every upload: width.
+    /// Default 1,024 (Android's big picture is 2:1).
+    /// </summary>
+    public int TargetWidth { get; set; } = 1024;
+
+    /// <summary>The exact height an image processor makes every upload. Default 512.</summary>
+    public int TargetHeight { get; set; } = 512;
+
+    /// <summary>The JPEG quality an image processor starts at, stepping down by 5 until the file fits <see cref="MaxBytes"/>. Default 82.</summary>
+    public int JpegQuality { get; set; } = 82;
+
+    /// <summary>The lowest JPEG quality an image processor goes to. Default 60.</summary>
+    public int MinJpegQuality { get; set; } = 60;
+
+    /// <summary>
+    /// The largest file accepted for upload when an image processor is registered (it shrinks it to
+    /// <see cref="MaxBytes"/>). 1 KiB to 25 MiB; default 10 MiB. Without a processor, <see cref="MaxBytes"/> applies.
+    /// </summary>
+    public long MaxUploadBytes { get; set; } = 10 * 1024 * 1024;
 }
 
-/// <summary>Text limits.</summary>
+/// <summary>
+/// Text limits, counted in characters as people see them (text elements), so a Tamil, Hindi or Arabic letter
+/// with its vowel signs, or an emoji, counts once whatever its size in UTF-16 or UTF-8.
+/// </summary>
 public sealed class TextOptions
 {
     /// <summary>The longest title. 10 to 200; default 65.</summary>
@@ -268,8 +371,12 @@ public sealed class FestivalCalendarOptions
 /// <summary>How long results are kept.</summary>
 public sealed class RetentionOptions
 {
-    /// <summary>Days per-recipient results and events are kept. 7 to 3,650; default 365.</summary>
-    public int ResultsDays { get; set; } = 365;
+    /// <summary>
+    /// Days the per-recipient results and the open and delivery events of a sent campaign are kept, counted from when
+    /// it was sent. 7 to 3,650; default 90. After that the campaign keeps only its totals
+    /// (<see cref="PushCampaign.ArchivedTotals"/>), for ever. The endpoints package's background service removes them.
+    /// </summary>
+    public int ResultsDays { get; set; } = 90;
 }
 
 /// <summary>Database names for a storage package.</summary>
@@ -314,4 +421,23 @@ public sealed class DispatcherOptions
     /// restart or crash), another run resumes the campaign after this time. 60 to 7,200; default 600.
     /// </summary>
     public int LeaseSeconds { get; set; } = 600;
+}
+
+/// <summary>A word replaced per recipient in a campaign's title and text, such as <c>{FirstName}</c>.</summary>
+public sealed class PersonalisationOptions
+{
+    /// <summary>The word between braces, letters and digits. Default "FirstName".</summary>
+    public string Token { get; set; } = "FirstName";
+
+    /// <summary>The fact in <see cref="PushRecipient.Facts"/> it is replaced with. Default "firstName".</summary>
+    public string Fact { get; set; } = "firstName";
+
+    /// <summary>
+    /// What it becomes when the person has no such fact and <see cref="Fallbacks"/> has nothing for their language.
+    /// Default "there" ("Hi {FirstName}" → "Hi there").
+    /// </summary>
+    public string Fallback { get; set; } = "there";
+
+    /// <summary>The fallback per language code, for example "ta" → "நண்பரே". Matched like recipients' languages.</summary>
+    public IDictionary<string, string> Fallbacks { get; set; } = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 }

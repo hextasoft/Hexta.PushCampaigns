@@ -6,25 +6,29 @@ namespace Hexta.PushCampaigns.Campaigns.Internal;
 internal sealed class PushCampaignService : IPushCampaignService
 {
     private const int NameMax = 200;
+    private const int MaxTestRecipients = 20;
 
     private readonly CampaignEngine _engine;
     private readonly IPushCampaignStore _store;
     private readonly IPushAudienceSource _source;
     private readonly IPushNotificationService _push;
     private readonly TimeProvider _time;
+    private readonly IPushImageStore? _images;
 
     public PushCampaignService(
         CampaignEngine engine,
         IPushCampaignStore store,
         IPushAudienceSource source,
         IPushNotificationService push,
-        TimeProvider time)
+        TimeProvider time,
+        IPushImageStore? images = null)
     {
         _engine = engine;
         _store = store;
         _source = source;
         _push = push;
         _time = time;
+        _images = images;
     }
 
     public Task<AudienceEstimate> EstimateAsync(PushSender sender, IReadOnlyList<AudienceCondition> audience, CancellationToken cancellationToken = default) =>
@@ -58,6 +62,7 @@ internal sealed class PushCampaignService : IPushCampaignService
                 Name = string.Empty,
                 Contents = [],
                 CreatedAt = _time.GetUtcNow(),
+                CreatedBy = sender.UserId,
             },
             draft);
         await _store.SaveCampaignAsync(campaign, cancellationToken).ConfigureAwait(false);
@@ -105,6 +110,7 @@ internal sealed class PushCampaignService : IPushCampaignService
             Devices = campaign.Devices,
             Festival = campaign.Festival,
             CreatedAt = _time.GetUtcNow(),
+            CreatedBy = sender.UserId,
         };
         await _store.SaveCampaignAsync(copy, cancellationToken).ConfigureAwait(false);
         return copy;
@@ -143,13 +149,15 @@ internal sealed class PushCampaignService : IPushCampaignService
 
         var now = _time.GetUtcNow();
         var at = sendAt is { } requested && requested > now ? requested : now;
-        var allowed = _engine.QuietHours.NextAllowed(at);
         await ClaimAsync(campaign, cancellationToken).ConfigureAwait(false);
+
+        // Quiet hours are applied per recipient when it goes out (each on their own clock), not to the whole campaign.
         var scheduled = campaign with
         {
             Status = CampaignStatus.Scheduled,
             ScheduledFor = at,
-            NotBefore = allowed > at ? allowed : null,
+            NotBefore = null,
+            ScheduledBy = sender.UserId,
         };
         await _store.SaveCampaignAsync(scheduled, cancellationToken).ConfigureAwait(false);
         return scheduled;
@@ -214,26 +222,45 @@ internal sealed class PushCampaignService : IPushCampaignService
         }
 
         var campaign = await GetOwnedAsync(sender, id, cancellationToken).ConfigureAwait(false);
-        string[] person = [sender.UserId];
-        var devices = await _store.GetDevicesAsync(AudienceScope.Users, person, cancellationToken).ConfigureAwait(false);
-        if (devices.Count == 0)
+        return await TestSendToAsync(campaign, AudienceScope.Users, [sender.UserId], "You have no device registered for notifications.", cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<PushSendResult> TestSendAsync(PushSender sender, Guid id, IReadOnlyList<string> recipientIds, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(sender);
+        var people = (recipientIds ?? []).Where(x => !string.IsNullOrWhiteSpace(x)).Select(x => x.Trim()).Distinct(StringComparer.Ordinal).ToList();
+        if (people.Count is 0 or > MaxTestRecipients)
         {
-            return PushSendResult.Rejected(
-                "Campaigns",
-                new PushError(PushErrorCategory.InvalidRequest, "You have no device registered for notifications."));
+            throw new CampaignValidationException(string.Create(CultureInfo.InvariantCulture, $"A test send goes to 1 to {MaxTestRecipients} people."));
         }
 
-        var preferences = await _store.GetPreferencesAsync(AudienceScope.Users, person, cancellationToken).ConfigureAwait(false);
-        var preference = preferences.Count > 0 ? preferences[^1] : null;
+        var campaign = await GetOwnedAsync(sender, id, cancellationToken).ConfigureAwait(false);
+        return await TestSendToAsync(campaign, AudienceScope.For(sender), people, "None of them has a device registered for notifications.", cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<PushSendResult> TestSendToAsync(PushCampaign campaign, AudienceScope scope, IReadOnlyList<string> people, string noDevice, CancellationToken cancellationToken)
+    {
+        var devices = await _store.GetDevicesAsync(scope, people, cancellationToken).ConfigureAwait(false);
+        if (devices.Count == 0)
+        {
+            return PushSendResult.Rejected("Campaigns", new PushError(PushErrorCategory.InvalidRequest, noDevice));
+        }
+
+        var preferences = (await _store.GetPreferencesAsync(scope, people, cancellationToken).ConfigureAwait(false))
+            .ToDictionary(x => x.RecipientId, StringComparer.Ordinal);
         var planned = devices
-            .Select(x => new PlannedDevice(x, _engine.Languages.Choose(preference?.Language, known: null, x.Language)))
+            .GroupBy(x => x.RecipientId, StringComparer.Ordinal)
+            .Select(group => new PlannedRecipient(
+                group.Key,
+                [.. group.Select(x => new PlannedDevice(x, _engine.Languages.Choose(preferences.GetValueOrDefault(group.Key)?.Language, known: null, x.Language)))]))
             .ToList();
+        var withImages = await CampaignEngine.ResolveImagesAsync(campaign, _images, cancellationToken).ConfigureAwait(false);
 
         // Not recorded, not counted towards caps, and quiet hours don't apply: the person asked for it now.
         var deliveries = new List<PushDelivery>();
         string? provider = null;
         PushError? rejection = null;
-        var messages = _engine.Messages.Build(campaign, [new PlannedRecipient(sender.UserId, planned)], _time.GetUtcNow(), isTest: true);
+        var messages = _engine.Messages.Build(withImages, planned, _time.GetUtcNow(), isTest: true);
         foreach (var message in messages)
         {
             var result = await _push.SendAsync(message.Notification, cancellationToken).ConfigureAwait(false);
@@ -261,7 +288,7 @@ internal sealed class PushCampaignService : IPushCampaignService
 
         var results = await _store.GetResultsAsync(id, cancellationToken).ConfigureAwait(false);
         var events = await _store.GetEventsAsync(id, cancellationToken).ConfigureAwait(false);
-        return Summarise(results, events);
+        return Summarise(results, events, campaign);
     }
 
     public async Task<CampaignReport?> GetReportAsync(PushSender sender, Guid id, CancellationToken cancellationToken = default)
@@ -278,41 +305,58 @@ internal sealed class PushCampaignService : IPushCampaignService
             .Where(x => x.Kind == CampaignEventKind.Opened)
             .Select(x => x.RecipientId)
             .ToHashSet(StringComparer.Ordinal);
+        var delivered = events
+            .Where(x => x.Kind is CampaignEventKind.Delivered or CampaignEventKind.Opened)
+            .Select(x => x.RecipientId)
+            .ToHashSet(StringComparer.Ordinal);
         var reached = results.Where(x => x.Outcome != RecipientOutcome.Skipped).ToList();
 
         var byLanguage = reached
             .GroupBy(x => x.Language ?? string.Empty, StringComparer.OrdinalIgnoreCase)
-            .Select(g => Breakdown(g.Key, g, opened))
+            .Select(g => Breakdown(g.Key, g, opened, delivered))
             .OrderBy(x => x.Key, StringComparer.Ordinal)
             .ToList();
 
         var byDevice = Enum.GetValues<PushDeviceKind>()
             .Select(kind => (Kind: kind, Results: reached.Where(x => x.DeviceKinds?.Contains(kind) == true).ToList()))
             .Where(x => x.Results.Count > 0)
-            .Select(x => Breakdown(x.Kind.ToString().ToLowerInvariant(), x.Results, opened))
+            .Select(x => Breakdown(x.Kind.ToString().ToLowerInvariant(), x.Results, opened, delivered))
             .ToList();
 
-        var zone = TimeZones.TryFind(_engine.Options.TimeZone, out var found) ? found : TimeZoneInfo.Utc;
-        string Day(DateTimeOffset at) => TimeZoneInfo.ConvertTime(at, zone).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-        var sentByDay = reached.GroupBy(x => Day(x.At)).ToDictionary(x => x.Key, x => x.ToList(), StringComparer.Ordinal);
-        var openedByDay = events
-            .Where(x => x.Kind == CampaignEventKind.Opened)
-            .GroupBy(x => Day(x.At))
-            .ToDictionary(x => x.Key, x => x.Select(e => e.RecipientId).Distinct(StringComparer.Ordinal).Count(), StringComparer.Ordinal);
-        var byDay = sentByDay.Keys.Union(openedByDay.Keys)
-            .Order(StringComparer.Ordinal)
-            .Select(day =>
-            {
-                var sent = sentByDay.GetValueOrDefault(day) ?? [];
-                return new CampaignBreakdown(
-                    day,
-                    sent.Count(x => x.Outcome == RecipientOutcome.Sent),
-                    sent.Count(x => x.Outcome == RecipientOutcome.Failed),
-                    openedByDay.GetValueOrDefault(day));
-            })
-            .ToList();
+        var zone = _engine.QuietHours.DefaultZone;
+        return new CampaignReport(
+            Summarise(results, events, campaign),
+            byLanguage,
+            byDevice,
+            ByTime(reached, events, at => TimeZoneInfo.ConvertTime(at, zone).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)),
+            ByTime(reached, events, at => TimeZoneInfo.ConvertTime(at, zone).ToString("yyyy-MM-dd HH:00", CultureInfo.InvariantCulture)));
+    }
 
-        return new CampaignReport(Summarise(results, events), byLanguage, byDevice, byDay);
+    /// <summary>Sends by when they were sent; opens and deliveries by when they were reported (each person once per slot).</summary>
+    private static List<CampaignBreakdown> ByTime(List<CampaignRecipientResult> reached, IReadOnlyList<CampaignEvent> events, Func<DateTimeOffset, string> slot)
+    {
+        var sentBySlot = reached.GroupBy(x => slot(x.At)).ToDictionary(x => x.Key, x => x.ToList(), StringComparer.Ordinal);
+        int Count(string key, params CampaignEventKind[] kinds) => events
+            .Where(x => kinds.Contains(x.Kind) && slot(x.At) == key)
+            .Select(x => x.RecipientId)
+            .Distinct(StringComparer.Ordinal)
+            .Count();
+        return
+        [
+            .. sentBySlot.Keys
+                .Union(events.Where(x => x.Kind is CampaignEventKind.Opened or CampaignEventKind.Delivered).Select(x => slot(x.At)))
+                .Order(StringComparer.Ordinal)
+                .Select(key =>
+                {
+                    var sent = sentBySlot.GetValueOrDefault(key) ?? [];
+                    return new CampaignBreakdown(
+                        key,
+                        sent.Count(x => x.Outcome == RecipientOutcome.Sent),
+                        sent.Count(x => x.Outcome == RecipientOutcome.Failed),
+                        Count(key, CampaignEventKind.Opened),
+                        Count(key, CampaignEventKind.Opened, CampaignEventKind.Delivered));
+                }),
+        ];
     }
 
     public async Task<CampaignResultPage?> GetResultPageAsync(PushSender sender, Guid id, RecipientOutcome? outcome, int page, int pageSize, CancellationToken cancellationToken = default)
@@ -359,8 +403,31 @@ internal sealed class PushCampaignService : IPushCampaignService
         return await _source.GetOptionsAsync(dimension.Key, sender, cancellationToken).ConfigureAwait(false);
     }
 
-    internal static CampaignSummary Summarise(IReadOnlyList<CampaignRecipientResult> results, IReadOnlyList<CampaignEvent> events)
+    internal static CampaignSummary Summarise(IReadOnlyList<CampaignRecipientResult> results, IReadOnlyList<CampaignEvent> events, PushCampaign? campaign = null)
     {
+        // Archived: the per-recipient rows are gone and only the totals were kept.
+        if (results.Count == 0 && campaign?.ArchivedTotals is { } archived)
+        {
+            return new CampaignSummary(
+                archived.Sent,
+                archived.Failed,
+                new Dictionary<SkipReason, int>(),
+                archived.Opened,
+                new Dictionary<string, int>(StringComparer.Ordinal),
+                archived.Delivered,
+                null,
+                archived.Sent + archived.Failed + archived.Skipped);
+        }
+
+        var delivered = events
+            .Where(x => x.Kind is CampaignEventKind.Delivered or CampaignEventKind.Opened)
+            .Select(x => x.RecipientId)
+            .Distinct(StringComparer.Ordinal)
+            .Count();
+        var failedBy = results
+            .Where(x => x.Outcome == RecipientOutcome.Failed)
+            .GroupBy(x => x.FailureCategory ?? PushErrorCategory.Unknown)
+            .ToDictionary(x => x.Key, x => x.Count());
         var skipped = results
             .Where(x => x.Outcome == RecipientOutcome.Skipped && x.SkipReason is not null)
             .GroupBy(x => x.SkipReason!.Value)
@@ -379,17 +446,21 @@ internal sealed class PushCampaignService : IPushCampaignService
             results.Count(x => x.Outcome == RecipientOutcome.Failed),
             skipped,
             opened,
-            actions);
+            actions,
+            delivered,
+            failedBy,
+            Math.Max(results.Count, campaign?.Targeted ?? 0));
     }
 
-    private static CampaignBreakdown Breakdown(string key, IEnumerable<CampaignRecipientResult> results, HashSet<string> opened)
+    private static CampaignBreakdown Breakdown(string key, IEnumerable<CampaignRecipientResult> results, HashSet<string> opened, HashSet<string> delivered)
     {
         var list = results.ToList();
         return new CampaignBreakdown(
             key,
             list.Count(x => x.Outcome == RecipientOutcome.Sent),
             list.Count(x => x.Outcome == RecipientOutcome.Failed),
-            list.Count(x => opened.Contains(x.RecipientId)));
+            list.Count(x => opened.Contains(x.RecipientId)),
+            list.Count(x => delivered.Contains(x.RecipientId)));
     }
 
     private static string DeviceLabel(PushDeviceKind kind) => kind switch
@@ -431,6 +502,10 @@ internal sealed class PushCampaignService : IPushCampaignService
         var problems = _engine.Rules.CheckContent(draft.Name, draft.Contents);
         problems.AddRange(_engine.Rules.CheckAudience(sender, draft.Audience ?? []));
         problems.AddRange(_engine.Rules.CheckDevicesAndFestival(sender, draft.Devices, draft.Festival));
+        if (_images is null && (draft.Contents ?? []).Any(x => x?.ImageKey is not null || x?.DarkImageKey is not null))
+        {
+            problems.Add("Pictures by key need a picture store, and none is set up. Use an https address instead.");
+        }
         ThrowIfAny(problems);
     }
 

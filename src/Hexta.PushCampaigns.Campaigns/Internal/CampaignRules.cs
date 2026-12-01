@@ -108,9 +108,25 @@ internal sealed class CampaignRules
             CheckText(problems, language, "title", content.Title, _options.Text.TitleMax);
             CheckText(problems, language, "text", content.Body, _options.Text.BodyMax);
 
-            if (content.ImageUrl is { } image && !(image.IsAbsoluteUri && image.Scheme == Uri.UriSchemeHttps))
+            foreach (var image in new[] { content.ImageUrl, content.DarkImageUrl })
             {
-                problems.Add($"The picture in \"{language}\" must be an https address.");
+                if (image is not null && !(image.IsAbsoluteUri && image.Scheme == Uri.UriSchemeHttps))
+                {
+                    problems.Add($"The picture in \"{language}\" must be an https address.");
+                }
+            }
+
+            foreach (var key in new[] { content.ImageKey, content.DarkImageKey })
+            {
+                if (key is not null && !IsImageKey(key))
+                {
+                    problems.Add($"The picture key in \"{language}\" is not one the picture store gave.");
+                }
+            }
+
+            foreach (var word in UnknownWords(content.Title).Concat(UnknownWords(content.Body)).Distinct(StringComparer.Ordinal))
+            {
+                problems.Add($"The text in \"{language}\" has \"{{{word}}}\", which is not a personalisation word ({string.Join(", ", _options.EffectivePersonalisation.Select(x => "{" + x.Token + "}"))}).");
             }
 
             if (content.Link is { } link && LinkProblem(link) is { } problem)
@@ -344,9 +360,34 @@ internal sealed class CampaignRules
         {
             problems.Add($"The {what} in \"{language}\" is empty.");
         }
-        else if (text.Length > max)
+        else if (new StringInfo(text).LengthInTextElements > max)
         {
             problems.Add(string.Create(CultureInfo.InvariantCulture, $"The {what} in \"{language}\" is longer than {max} characters."));
+        }
+    }
+
+    /// <summary>True for keys the picture store may give: 1–200 of letters, digits and <c>/ _ - .</c>, no "..".</summary>
+    public static bool IsImageKey(string key) =>
+        key.Length is > 0 and <= 200
+        && !key.Contains("..", StringComparison.Ordinal)
+        && !key.StartsWith('/')
+        && key.All(x => char.IsAsciiLetterOrDigit(x) || x is '/' or '_' or '-' or '.');
+
+    /// <summary>Words in braces that are not configured personalisation words.</summary>
+    private IEnumerable<string> UnknownWords(string? text)
+    {
+        if (string.IsNullOrEmpty(text))
+        {
+            yield break;
+        }
+
+        foreach (System.Text.RegularExpressions.Match match in Personaliser.Words().Matches(text))
+        {
+            var word = match.Groups[1].Value;
+            if (!_options.EffectivePersonalisation.Any(x => string.Equals(x.Token, word, StringComparison.OrdinalIgnoreCase)))
+            {
+                yield return word;
+            }
         }
     }
 

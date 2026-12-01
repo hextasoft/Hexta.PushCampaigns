@@ -3,8 +3,12 @@ namespace Hexta.PushCampaigns.Campaigns.Internal;
 /// <summary>A device a campaign goes to, with the language it goes in.</summary>
 internal sealed record PlannedDevice(PushDevice Device, string Language);
 
-/// <summary>A person a campaign goes to, with the devices it goes to.</summary>
-internal sealed record PlannedRecipient(string RecipientId, IReadOnlyList<PlannedDevice> Devices);
+/// <summary>A person a campaign goes to, with the devices it goes to and the time zone their quiet hours follow.</summary>
+internal sealed record PlannedRecipient(
+    string RecipientId,
+    IReadOnlyList<PlannedDevice> Devices,
+    TimeZoneInfo? Zone = null,
+    IReadOnlyDictionary<string, string?>? Facts = null);
 
 /// <summary>Who a campaign goes to and who is left out, and why.</summary>
 internal sealed record AudiencePlan(
@@ -36,14 +40,16 @@ internal sealed class AudiencePlanner
     private readonly LanguageChooser _languages;
     private readonly IPushCampaignStore _store;
     private readonly TimeProvider _time;
+    private readonly QuietHours? _quietHours;
 
-    public AudiencePlanner(CampaignOptions options, CampaignRules rules, LanguageChooser languages, IPushCampaignStore store, TimeProvider time)
+    public AudiencePlanner(CampaignOptions options, CampaignRules rules, LanguageChooser languages, IPushCampaignStore store, TimeProvider time, QuietHours? quietHours = null)
     {
         _options = options;
         _rules = rules;
         _languages = languages;
         _store = store;
         _time = time;
+        _quietHours = quietHours;
     }
 
     /// <summary>
@@ -150,6 +156,7 @@ internal sealed class AudiencePlanner
             }
 
             var planned = new List<PlannedDevice>();
+            var reachable = false;
             foreach (var device in devices[recipient.RecipientId])
             {
                 if (!kinds.Contains(device.Kind))
@@ -157,6 +164,7 @@ internal sealed class AudiencePlanner
                     continue;
                 }
 
+                reachable = true;
                 var language = _languages.Choose(preference?.Language, recipient.Language, device.Language);
                 if (languages is null || languages.Contains(language))
                 {
@@ -166,11 +174,14 @@ internal sealed class AudiencePlanner
 
             if (planned.Count == 0)
             {
-                skipped.Add((recipient.RecipientId, SkipReason.NoDevice));
+                skipped.Add((recipient.RecipientId, reachable ? SkipReason.NoLanguage : SkipReason.NoDevice));
                 continue;
             }
 
-            candidates.Add(new PlannedRecipient(recipient.RecipientId, planned));
+            // Quiet hours follow the person's clock: their choice, what the application knows, their device's.
+            var zone = _quietHours?.Resolve(
+                [preference?.TimeZone, recipient.TimeZone, .. planned.Select(x => x.Device.TimeZone)]);
+            candidates.Add(new PlannedRecipient(recipient.RecipientId, planned, zone, recipient.Facts));
         }
 
         if (candidates.Count == 0)

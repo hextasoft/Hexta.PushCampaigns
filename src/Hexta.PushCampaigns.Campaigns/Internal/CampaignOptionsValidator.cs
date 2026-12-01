@@ -34,6 +34,20 @@ internal sealed partial class CampaignOptionsValidator : IValidateOptions<Campai
             {
                 failures.Add($"Image.AspectRatio \"{options.Image.AspectRatio}\" must look like \"2:1\".");
             }
+
+            CheckRange(failures, "Image.MinWidth", options.Image.MinWidth, 1, 4096);
+            CheckRange(failures, "Image.MaxWidth", options.Image.MaxWidth, 100, 8192);
+            CheckRange(failures, "Image.MaxHeight", options.Image.MaxHeight, 100, 8192);
+            if (options.Image.MinWidth > options.Image.MaxWidth)
+            {
+                failures.Add("Image.MinWidth must not be more than Image.MaxWidth.");
+            }
+
+            CheckRange(failures, "Image.TargetWidth", options.Image.TargetWidth, 100, 4096);
+            CheckRange(failures, "Image.TargetHeight", options.Image.TargetHeight, 50, 4096);
+            CheckRange(failures, "Image.JpegQuality", options.Image.JpegQuality, 30, 100);
+            CheckRange(failures, "Image.MinJpegQuality", options.Image.MinJpegQuality, 10, options.Image.JpegQuality);
+            CheckRange(failures, "Image.MaxUploadBytes", options.Image.MaxUploadBytes, 1024, 25 * 1024 * 1024);
         }
 
         if (options.Text is null)
@@ -86,6 +100,22 @@ internal sealed partial class CampaignOptionsValidator : IValidateOptions<Campai
             CheckRange(failures, "Endpoints.OpenTokenDays", options.Endpoints.OpenTokenDays, 1, 365);
         }
 
+        foreach (var word in options.Personalisation ?? [])
+        {
+            if (word is null || !PersonalisationToken().IsMatch(word.Token ?? string.Empty) || string.IsNullOrWhiteSpace(word.Fact) || word.Fallback is null
+                || (word.Fallbacks ?? new Dictionary<string, string>()).Any(x => !LanguageTag().IsMatch(x.Key ?? string.Empty) || x.Value is null))
+            {
+                failures.Add("Every Personalisation entry needs a Token (letters and digits), a Fact and a Fallback (may be empty); Fallbacks are keyed by language tags.");
+            }
+        }
+
+        foreach (var duplicate in (options.Personalisation ?? []).Where(x => x?.Token is not null).GroupBy(x => x.Token, StringComparer.OrdinalIgnoreCase).Where(g => g.Count() > 1))
+        {
+            failures.Add($"Personalisation token \"{duplicate.Key}\" is listed more than once.");
+        }
+
+        CheckRange(failures, nameof(options.ConfirmAudienceAbove), options.ConfirmAudienceAbove, 0, 10_000_000);
+
         if (options.Dispatcher is null)
         {
             failures.Add("Dispatcher must not be null.");
@@ -137,6 +167,14 @@ internal sealed partial class CampaignOptionsValidator : IValidateOptions<Campai
             if (string.IsNullOrWhiteSpace(language?.Code) || string.IsNullOrWhiteSpace(language.Name))
             {
                 failures.Add("Every language needs a Code and a Name.");
+            }
+            else if (!LanguageTag().IsMatch(language.Code))
+            {
+                failures.Add($"Language code \"{language.Code}\" is not a BCP 47 language tag (for example \"en\", \"ta\", \"zh-Hans\", \"pt-BR\", \"es-419\").");
+            }
+            else if (language.Direction is { } direction && !Enum.IsDefined(direction))
+            {
+                failures.Add($"Language \"{language.Code}\" has an unknown Direction (use Ltr or Rtl).");
             }
         }
 
@@ -290,6 +328,16 @@ internal sealed partial class CampaignOptionsValidator : IValidateOptions<Campai
 
     [GeneratedRegex("^[A-Za-z0-9_.-]{1,64}$")]
     private static partial Regex LinkKey();
+
+    [GeneratedRegex("^[A-Za-z][A-Za-z0-9]{0,39}$")]
+    private static partial Regex PersonalisationToken();
+
+    /// <summary>
+    /// The shape of a BCP 47 tag: language (2–3 letters), optional script (4 letters), optional region (2 letters or
+    /// 3 digits), then variants. Checked by form, not against a list, so any language in the world fits.
+    /// </summary>
+    [GeneratedRegex("^[A-Za-z]{2,3}(-[A-Za-z]{4})?(-([A-Za-z]{2}|[0-9]{3}))?(-([A-Za-z0-9]{5,8}|[0-9][A-Za-z0-9]{3}))*$")]
+    internal static partial Regex LanguageTag();
 }
 
 /// <summary>Finds time zones by IANA or Windows id.</summary>

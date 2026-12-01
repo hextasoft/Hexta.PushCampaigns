@@ -104,7 +104,7 @@ internal sealed class Harness
 
     public const string TestKey = "test-open-token-key-0123456789-abcdef";
 
-    public Harness(Action<CampaignOptions>? configure = null, int maxNotificationsPerBatch = 1000)
+    public Harness(Action<CampaignOptions>? configure = null, int maxNotificationsPerBatch = 1000, IPushImageStore? images = null)
     {
         Options = TestOptions();
         configure?.Invoke(Options);
@@ -117,8 +117,8 @@ internal sealed class Harness
         Engine = new CampaignEngine(
             Microsoft.Extensions.Options.Options.Create(Options),
             Microsoft.Extensions.Options.Options.Create(new PushCampaignsOptions { MaxNotificationsPerBatch = maxNotificationsPerBatch }));
-        Service = new PushCampaignService(Engine, Store, Source, Push, Time);
-        Dispatcher = new PushCampaignDispatcher(Engine, Store, Source, Push, Time, NullLogger<PushCampaignDispatcher>.Instance);
+        Service = new PushCampaignService(Engine, Store, Source, Push, Time, images);
+        Dispatcher = new PushCampaignDispatcher(Engine, Store, Source, Push, Time, NullLogger<PushCampaignDispatcher>.Instance, images);
         Registry = new PushAudienceRegistry(Engine, Store, Time);
         Events = new PushCampaignEvents(Engine, Store, Time);
     }
@@ -179,9 +179,10 @@ internal sealed class Harness
         PushDeviceKind[]? devices = null,
         bool? offers = null,
         string? preferredLanguage = null,
-        string? deviceLanguage = null)
+        string? deviceLanguage = null,
+        string? timeZone = null)
     {
-        var recipient = new PushRecipient(id, tenantId, language, facts ?? new Dictionary<string, string?>());
+        var recipient = new PushRecipient(id, tenantId, language, facts ?? new Dictionary<string, string?>(), timeZone);
         Source.Recipients.Add(recipient);
         var scope = tenantId is null ? AudienceScope.Users : AudienceScope.CustomersOf(tenantId);
         var index = 0;
