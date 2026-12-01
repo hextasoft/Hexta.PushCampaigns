@@ -24,7 +24,7 @@ A product may turn either off in configuration.
 |---|---|---|
 | `Hexta.PushCampaigns` | (exists) delivery: model, targets, validation, retry | Microsoft.Extensions abstractions |
 | `Hexta.PushCampaigns.Firebase` | (exists) FCM provider | core, FirebaseAdmin |
-| `Hexta.PushCampaigns.WebPush` | **new**: browser push (VAPID, RFC 8030/8291) provider | core, `WebPush` (MIT) or a small built-in encryptor (decided in phase 6) |
+| `Hexta.PushCampaigns.WebPush` | (exists, phase 6) browser push (VAPID, RFC 8030/8291/8292) provider | core, `Microsoft.Extensions.Http`; encryption and VAPID on the base class library ([ADR 0012](adr/0012-web-push-provider.md); the `WebPush` package is MPL-2.0, not MIT) |
 | `Hexta.PushCampaigns.Campaigns` | **new**: campaign engine — campaigns, content per language, audience rules, scheduling, quiet hours, weekly cap, per-person opt-out, test send, results, open tracking, festival calendar | core |
 | `Hexta.PushCampaigns.EntityFrameworkCore` | **new**: storage for the engine in the product's own database (its own tables, configurable schema and table prefix, migrations shipped in the package) | Campaigns, EF Core |
 | `Hexta.PushCampaigns.AspNetCore` | **new**: minimal-API endpoints (admin and tenant campaign pages, audience count, test send, open report, device and preference registration) with authorization policy names from configuration | Campaigns, ASP.NET Core |
