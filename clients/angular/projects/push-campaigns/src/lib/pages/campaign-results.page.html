@@ -1,0 +1,242 @@
+<div class="page">
+  <header class="hpc-page-header">
+    <div>
+      <a [routerLink]="backLink()" class="hpc-link back">‹ {{ labels.back }}</a>
+      <h1>{{ campaign.hasValue() ? settings.text('resultsFor', { name: campaign.value()!.name }) : labels.resultsTitle }}</h1>
+      @if (campaign.hasValue() && campaign.value()!.sentAtUtc) {
+        <p>{{ settings.text('resultsSentAt', { when: settings.dateTime(campaign.value()!.sentAtUtc, store.timeZone()) }) }}</p>
+      }
+    </div>
+  </header>
+
+  @if (results.status() === 'error' && !report()) {
+    <div class="hpc-note hpc-note--danger" role="alert">
+      {{ labels.loadFailed }}
+      <button type="button" class="hpc-link" (click)="results.reload()">{{ labels.retry }}</button>
+    </div>
+  } @else if (!report()) {
+    <p class="hpc-hint" role="status">{{ labels.loading }}</p>
+  } @else {
+    @let data = report()!;
+
+    @if (sending()) {
+      <section class="hpc-card progress" aria-labelledby="hpc-progress" data-testid="sending-progress">
+        @let done = data.progress?.done ?? data.totals.sent;
+        @let total = data.progress?.total ?? data.totals.targeted;
+        <h2 id="hpc-progress" role="status" aria-live="polite">
+          {{ settings.text('sendingProgress', { done: settings.number(done), total: settings.number(total) }) }}
+        </h2>
+        <div class="bar-track" role="progressbar" aria-labelledby="hpc-progress" [attr.aria-valuemin]="0" [attr.aria-valuemax]="total" [attr.aria-valuenow]="done">
+          <div class="bar" [style.width.%]="total ? (done / total) * 100 : 0"></div>
+        </div>
+        <p class="hpc-hint">{{ labels.sendingRefresh }}</p>
+      </section>
+    }
+
+    <!-- Funnel -->
+    <section class="hpc-card" aria-labelledby="hpc-funnel">
+      <h2 id="hpc-funnel">{{ labels.funnelTitle }}</h2>
+      <ol class="funnel">
+        @for (step of funnelSteps(); track step.key) {
+          <li [attr.data-step]="step.key">
+            <div class="step-head">
+              <span class="step-name">{{ stepLabel(step.key) }}</span>
+              <strong class="step-count">{{ settings.number(step.count) }}</strong>
+              @if (step.percentOfSent !== null) {
+                <span class="hpc-hint">{{ settings.text('funnelOfSent', { percent: settings.number(step.percentOfSent) }) }}</span>
+              }
+            </div>
+            <div class="bar-track" aria-hidden="true"><div class="bar" [style.width.%]="step.width"></div></div>
+            @if (step.key === 'targeted') {
+              <p class="hpc-hint">{{ labels.funnelTargetedNote }}</p>
+            }
+            @if (step.key === 'delivered') {
+              <p class="hpc-hint" data-testid="delivered-note">{{ labels.deliveredNote }}</p>
+            }
+          </li>
+        }
+      </ol>
+      @if (data.totals.actions !== undefined && data.totals.actions !== null) {
+        <p class="actions-line">{{ labels.totalActions }}: <strong>{{ settings.number(data.totals.actions) }}</strong></p>
+      }
+    </section>
+
+    <!-- Skipped and failed -->
+    <div class="two">
+      <section class="hpc-card" aria-labelledby="hpc-skipped" data-testid="skipped">
+        <h2 id="hpc-skipped">{{ labels.skippedTitle }} <span class="count">{{ settings.number(data.totals.skipped) }}</span></h2>
+        @if (data.skippedByReason.length === 0) {
+          <p class="hpc-hint">{{ labels.skippedNone }}</p>
+        } @else {
+          <table class="hpc-table">
+            <thead><tr><th scope="col">{{ labels.colReason }}</th><th scope="col" class="num">{{ labels.colCount }}</th></tr></thead>
+            <tbody>
+              @for (row of data.skippedByReason; track row.reason) {
+                <tr><th scope="row">{{ reasonLabel(row.reason) }}</th><td class="num">{{ settings.number(row.count) }}</td></tr>
+              }
+            </tbody>
+          </table>
+        }
+      </section>
+      <section class="hpc-card" aria-labelledby="hpc-failed" data-testid="failed">
+        <h2 id="hpc-failed">{{ labels.failedTitle }} <span class="count">{{ settings.number(data.totals.failed) }}</span></h2>
+        @if (data.failedByReason.length === 0) {
+          <p class="hpc-hint">{{ labels.failedNone }}</p>
+        } @else {
+          <table class="hpc-table">
+            <thead><tr><th scope="col">{{ labels.colReason }}</th><th scope="col" class="num">{{ labels.colCount }}</th></tr></thead>
+            <tbody>
+              @for (row of data.failedByReason; track row.reason) {
+                <tr><th scope="row">{{ row.reason }}</th><td class="num">{{ settings.number(row.count) }}</td></tr>
+              }
+            </tbody>
+          </table>
+        }
+      </section>
+    </div>
+
+    <!-- Breakdowns -->
+    <div class="two">
+      <section class="hpc-card" aria-labelledby="hpc-by-language">
+        <h2 id="hpc-by-language">{{ labels.byLanguage }}</h2>
+        <ng-container *ngTemplateOutlet="breakdown; context: { rows: languageRows(), column: labels.colLanguage }" />
+      </section>
+      <section class="hpc-card" aria-labelledby="hpc-by-device">
+        <h2 id="hpc-by-device">{{ labels.byDevice }}</h2>
+        <ng-container *ngTemplateOutlet="breakdown; context: { rows: deviceRows(), column: labels.colDevice }" />
+      </section>
+    </div>
+
+    <section class="hpc-card" aria-labelledby="hpc-over-time">
+      <h2 id="hpc-over-time">{{ labels.overTime }}</h2>
+      <hpc-tabs [options]="overTimeTabs()" [(value)]="overTimeView" [label]="labels.overTimeView" idPrefix="hpc-time" panelId="hpc-time-panel" />
+      <div id="hpc-time-panel" role="tabpanel" [attr.aria-labelledby]="'hpc-time-' + overTimeView()">
+        @if (timeRows().length === 0) {
+          <p class="hpc-hint">{{ labels.noResultsYet }}</p>
+        } @else {
+          <!-- A table with bars inside it: readable by screen readers, and themed by the same colours as the rest. -->
+          <div class="scroll">
+            <table class="hpc-table chart" data-testid="over-time">
+              <thead>
+                <tr>
+                  <th scope="col">{{ overTimeView() === 'day' ? labels.colDay : labels.colHour }}</th>
+                  <th scope="col" class="num">{{ labels.chartSent }}</th>
+                  <th scope="col" class="num">{{ labels.chartOpened }}</th>
+                  <th scope="col" class="bars-col"><span class="hpc-sr-only">{{ labels.chartSent }} / {{ labels.chartOpened }}</span></th>
+                </tr>
+              </thead>
+              <tbody>
+                @for (row of timeRows(); track row.name) {
+                  <tr>
+                    <th scope="row">{{ row.name }}</th>
+                    <td class="num">{{ settings.number(row.counts.sent) }}</td>
+                    <td class="num">{{ settings.number(row.counts.opened) }}</td>
+                    <td class="bars-col" aria-hidden="true">
+                      <div class="bar-track"><div class="bar" [style.width.%]="(row.counts.sent / timeMax()) * 100"></div></div>
+                      <div class="bar-track thin"><div class="bar opened" [style.width.%]="(row.counts.opened / timeMax()) * 100"></div></div>
+                    </td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+          <p class="legend hpc-hint" aria-hidden="true">
+            <span class="swatch"></span> {{ labels.chartSent }} <span class="swatch opened"></span> {{ labels.chartOpened }}
+          </p>
+        }
+      </div>
+    </section>
+
+    <!-- People -->
+    <section class="hpc-card" aria-labelledby="hpc-people">
+      <div class="people-head">
+        <h2 id="hpc-people">{{ labels.recipientsTitle }}</h2>
+        <button type="button" class="hpc-btn hpc-btn--sm" [disabled]="downloading()" [attr.aria-busy]="downloading() || null" (click)="downloadCsv()">
+          {{ downloading() ? labels.downloading : labels.downloadCsv }}
+        </button>
+      </div>
+      @if (downloadError()) {
+        <p class="hpc-error" role="alert">{{ labels.downloadFailed }}</p>
+      }
+      <hpc-tabs [options]="statusTabs()" [(value)]="statusFilter" [label]="labels.recipientsFilter" idPrefix="hpc-people" panelId="hpc-people-panel" />
+      <div id="hpc-people-panel" role="tabpanel" [attr.aria-labelledby]="'hpc-people-' + statusFilter()">
+        @if (details.status() === 'error') {
+          <p class="hpc-error" role="alert">
+            {{ labels.loadFailed }}
+            <button type="button" class="hpc-link" (click)="details.reload()">{{ labels.retry }}</button>
+          </p>
+        } @else if (!details.hasValue()) {
+          <p class="hpc-hint">{{ labels.loading }}</p>
+        } @else if (detailRows().length === 0) {
+          <p class="hpc-hint">{{ labels.recipientsEmpty }}</p>
+        } @else {
+          <div class="scroll">
+            <table class="hpc-table" data-testid="people">
+              <thead>
+                <tr>
+                  <th scope="col">{{ labels.colRecipient }}</th>
+                  <th scope="col">{{ labels.colStatus2 }}</th>
+                  <th scope="col">{{ labels.colReason }}</th>
+                  <th scope="col">{{ labels.colDevice }}</th>
+                  <th scope="col">{{ labels.colLanguage }}</th>
+                  <th scope="col">{{ labels.colTime }}</th>
+                </tr>
+              </thead>
+              <tbody>
+                @for (row of detailRows(); track $index) {
+                  <tr>
+                    <td>
+                      {{ row.name || row.reference || labels.dash }}
+                      @if (row.name && row.reference) {
+                        <span class="hpc-hint ref">{{ row.reference }}</span>
+                      }
+                    </td>
+                    <td>{{ statusLabel(row.status) }}</td>
+                    <td>{{ rowReason(row) }}</td>
+                    <td>{{ store.deviceName(row.device) }}</td>
+                    <td [attr.lang]="row.language">{{ store.languageName(row.language) }}</td>
+                    <td>{{ settings.dateTime(row.atUtc, store.timeZone()) }}</td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+          <hpc-pagination [(page)]="detailsPage" [pageSize]="detailsPageSize()" [total]="detailsTotal()" />
+        }
+      </div>
+    </section>
+  }
+</div>
+
+<ng-template #breakdown let-rows="rows" let-column="column">
+  @if (rows.length === 0) {
+    <p class="hpc-hint">{{ labels.noResultsYet }}</p>
+  } @else {
+    <div class="scroll">
+      <table class="hpc-table">
+        <thead>
+          <tr>
+            <th scope="col">{{ column }}</th>
+            <th scope="col" class="num">{{ labels.funnelSent }}</th>
+            <th scope="col" class="num">{{ labels.colDelivered }}</th>
+            <th scope="col" class="num">{{ labels.funnelOpened }}</th>
+            <th scope="col" class="num">{{ labels.colOpenRate }}</th>
+            <th scope="col" class="num">{{ labels.colFailed }}</th>
+          </tr>
+        </thead>
+        <tbody>
+          @for (row of rows; track row.name) {
+            <tr>
+              <th scope="row" [attr.lang]="row.lang">{{ row.name }}</th>
+              <td class="num">{{ settings.number(row.counts.sent) }}</td>
+              <td class="num">{{ settings.number(row.counts.delivered) }}</td>
+              <td class="num">{{ settings.number(row.counts.opened) }}</td>
+              <td class="num">{{ percent(row.counts.opened, row.counts.sent) }}</td>
+              <td class="num">{{ settings.number(row.counts.failed) }}</td>
+            </tr>
+          }
+        </tbody>
+      </table>
+    </div>
+  }
+</ng-template>

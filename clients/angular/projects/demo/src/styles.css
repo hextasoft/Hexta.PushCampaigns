@@ -1,0 +1,33 @@
+/* The demo's own tokens, mapped onto the library's --hexta-push-* variables (as a product would). */
+:root {
+  --demo-ink: #0f172a;
+  --demo-brand: #0d9488;
+
+  --hexta-push-font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --hexta-push-primary: var(--demo-brand);
+  --hexta-push-primary-soft: #ccfbf1;
+  --hexta-push-focus-ring: 0 0 0 3px rgba(13, 148, 136, 0.35);
+  --hexta-push-radius: 14px;
+}
+html, body { margin: 0; background: #f8fafc; font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; }
+
+/* Dark mode: the same mapping with dark values, to show the pages follow the product's theme. */
+@media (prefers-color-scheme: dark) {
+  :root {
+    --hexta-push-text: #e5e7eb;
+    --hexta-push-text-muted: #9ca3af;
+    --hexta-push-surface: #111827;
+    --hexta-push-surface-muted: #1f2937;
+    --hexta-push-border: #374151;
+    --hexta-push-primary: #2dd4bf;
+    --hexta-push-primary-soft: #134e4a;
+    --hexta-push-on-primary: #042f2e;
+    --hexta-push-danger: #f87171;
+    --hexta-push-danger-soft: #450a0a;
+    --hexta-push-success: #4ade80;
+    --hexta-push-success-soft: #052e16;
+    --hexta-push-warning: #fbbf24;
+    --hexta-push-warning-soft: #451a03;
+  }
+  html, body { background: #030712; color: #e5e7eb; }
+}
