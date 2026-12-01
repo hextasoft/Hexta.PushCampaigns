@@ -1,8 +1,10 @@
 # Architecture
 
 Status: **designed in phase 1; core built in phase 2, the Firebase provider in phase 3 and the resilience review in
-phase 4 (24 Nov 2026, [ADR 0010](adr/0010-resilience-review.md)).** A live dry-run test against a real Firebase project
-is next, once a test project exists. The public API is specified in [api-design.md](api-design.md); decisions are recorded in [adr/](adr/).
+phase 4 (24 Nov 2026, [ADR 0010](adr/0010-resilience-review.md)); the campaigns engine
+(`Hexta.PushCampaigns.Campaigns`, in-memory store) in phase 5 (1 Dec 2026, [campaigns-design.md](campaigns-design.md),
+[ADR 0011](adr/0011-campaign-engine-in-the-package.md)).** Next: the endpoints package and the EF Core store
+(campaigns-design.md §6), and a live dry-run test against a real Firebase project once a test project exists. The public API is specified in [api-design.md](api-design.md); decisions are recorded in [adr/](adr/).
 
 ## 1. What the library is
 
@@ -11,8 +13,9 @@ Hexta.PushCampaigns sends push notifications from .NET applications. An applicat
 gets back a result with one entry per recipient. A provider package does the actual delivery; Firebase Cloud
 Messaging (FCM) is the first.
 
-It is a **delivery** library. Audiences, scheduling, quiet hours, frequency caps, storage of device tokens and open
-tracking belong to the application (or a later package), not here.
+The core is a **delivery** library. Audiences, scheduling, quiet hours, frequency caps, device and preference
+storage and open tracking live in the optional `Hexta.PushCampaigns.Campaigns` package, driven by configuration, with
+the application supplying its recipients through one adapter (`IPushAudienceSource`).
 
 ## 2. Packages
 
@@ -20,6 +23,7 @@ tracking belong to the application (or a later package), not here.
 |---|---|---|
 | `Hexta.PushCampaigns` | Public contracts **and** the core: notification model, targets, results and errors, validation, chunking, bounded concurrency, retry, options, DI registration, logging, tracing and metrics | `Microsoft.Extensions.DependencyInjection.Abstractions`, `.Logging.Abstractions`, `.Options`, `.Options.ConfigurationExtensions` |
 | `Hexta.PushCampaigns.Firebase` | The FCM provider: options, credential loading, Firebase app lifecycle, mapping to and from Firebase types, FCM validation rules, error mapping | `Hexta.PushCampaigns`, `FirebaseAdmin` |
+| `Hexta.PushCampaigns.Campaigns` | Campaigns (phase 5): configuration with start-up validation, content per language, audience dimensions, estimate, scheduling with quiet hours, weekly and per-tenant caps, opt-out and opt-in, test sends, dispatcher, results and opens, built-in Indian states and festival calendar, storage abstraction with an in-memory store | `Hexta.PushCampaigns` and the same Microsoft.Extensions abstractions |
 
 No `Hexta.PushCampaigns.Abstractions` package in v1 ([ADR 0002](adr/0002-package-split.md)). The contracts a provider
 author needs (`IPushNotificationProvider`, the model, `PushError`) live in the core package, which is small and

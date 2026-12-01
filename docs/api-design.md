@@ -860,8 +860,10 @@ builder.Services.AddPushCampaigns(configuration.GetSection("PushCampaigns"))
 ```
 
 `AddCampaigns` binds `CampaignOptions`, validates them at start-up (`ValidateOnStart`) and registers the services
-below as singletons. `AddAudienceSource<T>` registers the adapter (scoped, so it may use a DbContext).
-`AddCampaignStore<T>` registers any `IPushCampaignStore`.
+below as scoped (so a database store and adapter can be scoped too), `IFestivalCalendar` as a singleton and
+`TimeProvider.System` if none is registered. `AddAudienceSource<T>` registers the adapter (scoped, so it may use a
+DbContext). `AddCampaignStore<T>` registers any `IPushCampaignStore` (scoped); `AddInMemoryCampaignStore()` registers
+one shared in-memory store.
 
 ### Configuration: `CampaignOptions` (section `PushCampaigns:Campaigns`)
 
@@ -941,13 +943,45 @@ and events. `InMemoryPushCampaignStore` implements it (thread-safe) for tests an
 
 ### Services
 
-- `IPushCampaignService`: `EstimateAsync(sender, audience)`, `CreateDraftAsync`, `UpdateDraftAsync`,
-  `ScheduleAsync(id, when)` (`null` = now), `CancelAsync`, `GetAsync`, `ListAsync`, `TestSendAsync(campaign)`,
-  `GetSummaryAsync`. Content is checked against the configuration (default language present, lengths, https image,
-  link rules); problems come back as `CampaignValidationException` with all messages.
-- `IPushCampaignDispatcher.DispatchDueAsync()`: sends every campaign whose time has come, unless the sender's local
-  time is inside quiet hours (then `NotBefore` moves to the end of the window), and returns a `DispatchReport`.
-  Hosting (a timer or background service) belongs to the endpoints package.
+- `IPushCampaignService`: `EstimateAsync(sender, audience)`, `CreateDraftAsync(sender, name, contents, audience)`,
+  `UpdateDraftAsync(sender, id, …)` (drafts only), `ScheduleAsync(sender, id, sendAt)` (`null` or a past time = now;
+  a time in quiet hours sets `NotBefore` to the end of the window), `CancelAsync(sender, id)` (drafts and scheduled
+  only), `GetAsync`, `ListAsync`, `TestSendAsync(sender, id)`, `GetSummaryAsync`. Every call takes the sender and
+  only sees that sender's campaigns (another tenant gets null or "No such campaign."). Content is checked against the
+  configuration (default language present, configured languages once each, lengths, https image, link is a path
+  starting with `/` or an https address) and conditions against the dimensions the sender may use; problems come back
+  as one `CampaignValidationException` with every message in `Problems`.
+- `IPushCampaignDispatcher.DispatchDueAsync()`: sends every campaign whose time has come, unless it is now quiet hours
+  in the configured time zone (then `NotBefore` moves to the end of the window: deferred, never dropped), and returns
+  a `DispatchReport`. `TryChangeStatusAsync(id, currentStatus, newStatus)` on the store makes sure two dispatchers
+  never send the same campaign. A campaign of a sender turned off after scheduling is cancelled. Hosting (a timer or
+  background service) belongs to the endpoints package.
 - `IPushAudienceRegistry`: `RegisterDeviceAsync`, `RemoveDeviceAsync`, `SetPreferenceAsync`, `GetPreferenceAsync`.
 - `IPushCampaignEvents`: `ReportOpenedAsync`, `ReportActionAsync`.
 - `IFestivalCalendar.Upcoming(from, days)` and the built-in data `IndianStates.All`, `IndiaFestivals.All`.
+
+### How a send chooses recipients (estimate and send share this)
+
+For each recipient the adapter returns (duplicates dropped; for a tenant sender, other tenants' recipients dropped)
+whose facts match every condition:
+
+1. `OffersEnabled == false` → skipped `OptedOut`. Opt-out always wins.
+2. The sender has `RequireOptIn` and `OffersEnabled != true` → skipped `NotOptedIn`.
+3. Devices in the sender's scope, of the kinds the sender reaches (narrowed by a `Device` condition), and in a
+   language a `Language` condition allows. None → skipped `NoDevice`.
+4. `WeeklyCap` or more campaign pushes sent to this recipient id in the last 7 days, all senders → `WeeklyCap`.
+5. Tenant senders with `WeeklyCapPerTenant`: that many from the same tenant in 7 days → `TenantCap`.
+
+Only `Sent` results count towards caps; test sends are never recorded. Language per device: the person's
+preference, then the language the adapter gives, then the device's language ("ta-IN" matches "ta"), then
+`DefaultLanguage`; text missing in that language falls back to the default language's text. Recipient ids are
+compared as given, so the weekly cap counts one person across senders only when the product uses the same id for
+them everywhere.
+
+### What a campaign push carries
+
+One notification per language per chunk of `SendChunkSize` device tokens, through `IPushNotificationService`:
+title, body, `ImageUrl`, `Android.ChannelId` = `Channel.AndroidChannelId`, `Apple.MutableContent` when there is a
+picture, and `Data` keys from `CampaignDataKeys`: `campaignId` always, `path` for a link inside the app (`/plan`),
+`test` = `"1"` on test sends (apps should not report opens for them). An https link goes in `Link`. Deliveries that
+come back `TokenNotRegistered` remove the device.
