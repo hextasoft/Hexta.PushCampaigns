@@ -8,6 +8,7 @@ Provider-agnostic push notification delivery for .NET, with Firebase Cloud Messa
 |---|---|
 | `Hexta.PushCampaigns` | The core: notification model, targets, results, validation, retry, dependency injection |
 | `Hexta.PushCampaigns.Firebase` | The Firebase Cloud Messaging provider, built on the official Firebase Admin SDK |
+| `hexta_push` (Flutter, git) | The phone side: channels, big pictures, tap to link, "opened" reports ([clients/flutter/hexta_push](clients/flutter/hexta_push/README.md)) |
 
 Target frameworks: .NET 8, .NET 10 and .NET 11.
 
