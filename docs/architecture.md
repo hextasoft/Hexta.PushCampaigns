@@ -258,10 +258,11 @@ and the browser key is a point on P-256 — otherwise that recipient fails as `I
 | 2xx | success | `MessageId` = `Location` header |
 | 404 / 410 | `TokenNotRegistered` | Expired or unsubscribed: delete it |
 | 413 | `ProviderRejected` (`PayloadTooLarge`) | Subscription kept |
-| 429 | `RateLimited` | `RetryAfter` from the header (seconds or date); none → the core's backoff |
+| 429 | `RateLimited` | `RetryAfter` from the header (seconds or date); none → 60 s, as for Firebase |
 | 5xx | `ProviderUnavailable` | `RetryAfter` from the header; not retried by the HTTP client, so the core retries |
 | 400 / other 4xx | `ProviderRejected` | Subscription kept |
-| 401 / 403 | `AuthenticationFailed` | VAPID refused (wrong keys, or the subscription was made with another public key) |
+| 401 | `AuthenticationFailed` | Our VAPID authorization refused; subscription kept |
+| 403 | `TokenNotRegistered` | Subscription made with a different VAPID key: delete it (like Firebase `SenderIdMismatch`) — **unless** every recipient that answered in the call (at least 2) got 401/403, or the answer names the JWT: then `AuthenticationFailed`, kept, one warning ([ADR 0012](adr/0012-web-push-provider.md), decision 8) |
 | `HttpRequestException` | `NetworkFailure` | Retried by the core |
 | `HttpClient.Timeout` | `Timeout` | Not retried by default |
 
@@ -326,7 +327,8 @@ dependency to every consumer.
   the level is off). Category names: `Hexta.PushCampaigns`, `Hexta.PushCampaigns.Firebase` and
   `Hexta.PushCampaigns.WebPush`. The Web Push provider logs per request only at `Trace` (push-service host and status
   code, never the endpoint path, which identifies a browser), and removes `IHttpClientFactory`'s default request
-  logging from its client, because that logs full URLs.
+  logging from its client, because that logs full URLs. One `Warning` per provider call when the push service refuses
+  this server's VAPID authorization (host and count or status only).
 - What is logged: provider name, operation (`device`, `devices`, `topic`, `condition`, `batch`), counts (recipients,
   succeeded, failed by category), retry attempts and waits, duration, Firebase app creation and deletion.
 - Levels: `Debug` per send summary; `Information` per batch summary; `Warning` when some recipients failed or retries
@@ -356,7 +358,8 @@ dependency to every consumer.
 - The Web Push private key is read from options (a secret store or environment variable), imported once into an
   `ECDsa` owned by a singleton, and its decoded bytes are zeroed; validation messages and `VapidKeyPair.ToString()` never
   include it. Subscription endpoints are untrusted browser input: only https endpoints on allowed push-service hosts
-  are called, and the push service's response body is never read.
+  are called; the push service's answer is never logged or put in results (only the first 1 KB of a 401/403 answer is
+  read, to see whether it names the JWT).
 - No deserialisation of external data. Data payload values are strings; the library never serialises arbitrary
   objects.
 - Results carry safe messages only; raw SDK exceptions are not exposed in results.
@@ -378,7 +381,8 @@ dependency to every consumer.
   decryptor (HMAC-based, written apart from the library's HKDF code) reads that vector and every message the provider
   sends, so payloads are checked end to end. VAPID tokens are checked for shape, claims, caching and an ES256 signature
   that verifies with the public key. HTTP behaviour (headers, concurrency, order, error mapping, Retry-After, network
-  failure, timeout, cancellation, endpoint allow-list, logs) runs through the real service and provider with a fake
+  failure, timeout, cancellation, endpoint allow-list, the 403 rule and its all-refused and JWT guards, the 60 s default
+  for 429, logs) runs through the real service and provider with a fake
   `HttpMessageHandler` as the named client's primary handler. No test calls a real push service.
 
 ## 13. Decisions taken after phase 1 (24 Nov 2026)
@@ -417,14 +421,17 @@ Answered in phase 4, the resilience review ([ADR 0010](adr/0010-resilience-revie
 | 16 | Payload size check | **Stays an estimate** (UTF-8 bytes of the content). FCM stays the final judge; a refusal comes back as `ProviderRejected` and the token is kept |
 | 17 | Live test against Firebase | **Waits for a test Firebase project** from the maintainer; dry run only, and only when its environment variables are set |
 
-Decided in phase 6, the Web Push provider ([ADR 0012](adr/0012-web-push-provider.md); proposed, for the maintainer to confirm):
+Decided in phase 6, the Web Push provider ([ADR 0012](adr/0012-web-push-provider.md), accepted 1 Dec 2026 by Velkumar):
 
 | # | Question | Decision |
 |---|---|---|
 | 18 | `WebPush` package or our own code | **Our own, on the base class library**: the package is MPL-2.0, depends on a deprecated BouncyCastle build and had one release in almost five years; the BCL has every primitive, and the RFC 8291 test vector pins the result |
 | 19 | How a browser subscription becomes a target | **A device token holding the subscription JSON**; no core change. `WebPushSubscription` converts to and from it |
-| 20 | Which endpoints to call | **Known push services only by default** (Google, Mozilla, Microsoft, Apple), replaceable in options, so browser-supplied URLs can't aim the server at internal addresses |
-| 21 | Payload shape | **Angular service worker shape** (`{"notification":{…}}`, tap via `data.onActionClick`), readable by any service worker |
+| 20 | Which endpoints to call | **Known push services only, on by default** (Google, Mozilla, Microsoft, Apple), replaceable in options, so browser-supplied URLs can't aim the server at internal addresses |
+| 21 | Payload shape | **Angular service worker shape** (`{"notification":{…}}`, tap via `data.onActionClick`), readable by any service worker; the only shape (no flat or configurable format) |
+| 22 | Web Push 403 | **Not registered** (subscription removed), like FCM `SenderIdMismatch`; kept as `AuthenticationFailed` with one warning when every recipient of a call (2 or more) is refused with 401/403 or the answer names the JWT, so wrong server keys can't wipe the subscriptions |
+| 23 | Web Push 429 without Retry-After | **60 seconds**, as for Firebase |
+| 24 | Web Push concurrency | **10** requests at once per provider call (20 in flight with the core defaults) |
 
 ## 14. Sources (checked 24 Nov 2026)
 

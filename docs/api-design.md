@@ -778,6 +778,17 @@ Configuration (`appsettings.json` holds no private key):
 PushCampaigns__WebPush__PrivateKey=<the private key, injected by the secret store>
 ```
 
+Keys: generate one pair per environment (`VapidKeyPair.Generate()`, or `dotnet run -- generate-keys` in the Web Push
+sample) and keep it. The private key belongs in a secret store or environment variable, never in a committed
+`appsettings` file; the public key is also given to the web app for subscribing. Subscriptions are tied to the public
+key, so changing the keys makes every existing subscription stop working and browsers must subscribe again (README,
+"Web Push keys").
+
+Decided with ADR 0012 (1 Dec 2026): the push-service allow-list is on by default, the Angular-shaped payload is the only
+shape, `MaxConcurrentRequests` stays 10, a 429 without Retry-After waits 60 seconds, and a 403 flags the subscription
+for removal except when every recipient of a provider call (2 or more) is refused or the answer names the JWT, which
+keeps the subscriptions and reports `AuthenticationFailed`.
+
 ## 7. Configuration three ways
 
 `appsettings.json` (no secrets in it):

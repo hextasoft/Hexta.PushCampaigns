@@ -1,6 +1,6 @@
 # ADR 0012: Web Push provider — built on the base class library
 
-- Status: Proposed (phase 6)
+- Status: Accepted (1 Dec 2026, Velkumar)
 - Date: 1 Dec 2026
 
 ## Context
@@ -55,7 +55,7 @@ about 60 lines, and RFC 8291 Appendix A gives a full test vector.
    input: without a check, anyone who can register a subscription could make the server POST to an internal address.
    Only `https` endpoints whose host is, or ends with, one of `fcm.googleapis.com`, `push.services.mozilla.com`,
    `notify.windows.com` or `push.apple.com` are sent to; others fail as `InvalidToken`. Applications can replace the
-   list (`AllowedEndpointHosts`).
+   list (`AllowedEndpointHosts`). Decided: the allow-list stays on by default.
 4. **HTTP through `IHttpClientFactory`** (a named client, `Hexta.PushCampaigns.WebPush`), so connections are pooled and
    DNS changes are picked up, and applications can add handlers or a proxy. This adds `Microsoft.Extensions.Http` (one
    version line per framework, like the other Microsoft.Extensions packages) to this package only; the core keeps its
@@ -68,7 +68,7 @@ about 60 lines, and RFC 8291 Appendix A gives a full test vector.
    `onActionClick.default = {"operation":"navigateLastFocusedOrOpen","url":…}` so a tap opens the page with no custom
    code. A data-only notification is `{"data":{…}}` with no `notification` member, so nothing is shown. The data key
    `onActionClick` is reserved. `Link` must be `https` (or `http` on loopback for local testing): browsers can't open
-   app links.
+   app links. Decided: this is the only payload shape (no flat or configurable format).
 6. **Size limit checked exactly.** RFC 8030 requires push services to accept 4,096 bytes of encrypted body; the
    `aes128gcm` overhead is 86 bytes of header, 1 delimiter byte and a 16-byte tag, so the JSON payload may be at most
    **3,993 bytes**. A validator builds the real payload and measures it, so unlike the Firebase estimate
@@ -85,23 +85,41 @@ about 60 lines, and RFC 8291 Appendix A gives a full test vector.
    | 201/202/200 | success | `MessageId` = the `Location` header, if any |
    | 404, 410 | `TokenNotRegistered` | Subscription expired or the user unsubscribed: delete it |
    | 413 | `ProviderRejected` (`PayloadTooLarge`) | Message refused; subscription kept |
-   | 429 | `RateLimited` | `RetryAfter` from the header (seconds or a date); none → the core's backoff |
+   | 429 | `RateLimited` | `RetryAfter` from the header (seconds or a date); none → 60 seconds, as the Firebase provider assumes |
    | 500–599 | `ProviderUnavailable` | `RetryAfter` from the header; retried by the core |
    | 400 | `ProviderRejected` (`BadRequest`) | Invalid request; subscription kept |
-   | 401, 403 | `AuthenticationFailed` | VAPID refused: wrong keys, or the subscription was made with another public key |
+   | 401 | `AuthenticationFailed` | This server's VAPID authorization was refused; subscription kept |
+   | 403 | `TokenNotRegistered` | The subscription was made with a different VAPID public key, so it can never receive our messages (like Firebase's `SenderIdMismatch`): delete it. Exceptions below |
    | other 4xx | `ProviderRejected` | |
    | anything else | `Unknown` | |
    | `HttpRequestException` | `NetworkFailure` | Retried by the core |
    | timeout of the HTTP client (caller did not cancel) | `Timeout` | |
 
-   Messages are fixed library text; the response body (which may echo the endpoint) is never read into results or
-   logs.
+   **Guard against our own misconfiguration.** If the server's keys are wrong, every browser answers 403, and
+   removing on 403 would wipe every stored subscription. So a 403 is an authentication failure (`AuthenticationFailed`,
+   subscription kept) instead when either:
+
+   - every recipient that got an answer in one provider call (at least 2) was refused with 401 or 403; or
+   - the answer names the JWT itself (the first 1 KB of a 401/403 body contains "JWT", as in Apple's `BadJwtToken` and
+     `ExpiredJwtToken`).
+
+   Either case logs one warning per call (push-service host and count or status only, never keys or the answer text).
+   A single-recipient call has no other recipients to compare with, so a lone 403 that doesn't name the JWT is still
+   removed. The start-up check (decision 10) catches keys that are malformed or don't belong together; a valid pair
+   that differs from the one browsers subscribed with (changed keys) makes those subscriptions unusable anyway, and
+   they are removed as they are sent to (see "Keys" in the README).
+
+   Messages are fixed library text; the response body (which may echo the endpoint) is never put in results or logs,
+   and it is read only for that 1 KB "JWT" check.
 9. **VAPID tokens** live 12 hours and are cached per push-service origin until one hour before they expire, so a large
    send signs a handful of JWTs, not one per recipient. The cache holds at most 64 origins.
 10. **Keys from configuration, never logged.** `PublicKey` (65-byte uncompressed P-256 point) and `PrivateKey` (32-byte
     scalar), both base64url — the format every Web Push library and the browser's `applicationServerKey` use.
     Start-up validation checks the subject, both key sizes and that the two keys belong together (sign and verify),
     naming the setting but never its value. `VapidKeyPair.Generate()` makes a new pair.
+11. **Concurrency.** Each provider call sends at most `MaxConcurrentRequests` requests at once (default 10, 1–64), in
+    calls of at most 100 subscriptions; with the core's default `MaxConcurrency` of 2, at most 20 requests are in
+    flight. Decided: keep 10.
 
 ## Consequences
 
