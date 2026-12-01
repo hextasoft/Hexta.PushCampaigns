@@ -36,7 +36,7 @@ export interface ImagePickerProps {
 const THEMES: PushImageTheme[] = ['light', 'dark'];
 
 /**
- * Light and dark pictures for one language, with the same rules as the Angular picker (ported from ZippDrive):
+ * Light and dark pictures for one language, with the same rules as the Angular picker:
  * - type and size are checked against the configuration first;
  * - a picture of exactly the target size (1024 × 512 for 2:1) is uploaded as it is;
  * - a larger picture of the right shape is scaled down on a canvas;

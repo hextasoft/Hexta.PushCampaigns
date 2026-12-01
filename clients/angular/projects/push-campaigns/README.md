@@ -150,7 +150,7 @@ Also exported: `PushPreviewComponent`, `AudienceBuilderComponent`, `ImagePickerC
   `Rtl`, or, when the configuration doesn't say, for ar, fa, he and ur. Counters count the characters people see
   (`Intl.Segmenter`, falling back to code points), against the configured limits. Nothing about any one country's
   languages is built in.
-- **Pictures** (per language, ported from ZippDrive's picker): a light picture and an optional dark one (phones in dark
+- **Pictures** (per language, based on our earlier picker): a light picture and an optional dark one (phones in dark
   mode fall back to the light one). JPEG, PNG or WebP within `image.maxBytes`. A picture of exactly 1024 × 512 (for
   2:1) is uploaded as it is; a larger picture of the right shape is scaled on a canvas; anything else opens the
   built-in cropper (`PushCropperComponent`, `<hpc-cropper>`, the same cropper and core logic as the React pages): a
@@ -278,15 +278,15 @@ with the server's mount; the choice is kept for the browser tab:
 - **Unreleased**: `providePushCampaigns()` also takes a function that builds the options in the injection context, so a
   product can use its own services in them without listing the library's services itself.
 
-## What changed from the ZippDrive originals
+## What changed from the earlier version
 
 - `notification-image-picker`: signals and `input()`/`output()` instead of decorators and `ChangeDetectorRef`;
   limits from `GET /config` (max bytes, aspect ratio) instead of fixed constants; uploads to `POST /images` (one file →
-  `{ key, url }`) instead of ZippDrive's own upload with object paths and slugs; messages shown inline and announced instead
+  `{ key, url }`) instead of the earlier upload with object paths and slugs; messages shown inline and announced instead
   of the alert service; the canvas output steps the JPEG quality down until it fits instead of refusing; transparent
   PNGs are painted on white before JPEG encoding; a built-in cropper (the frame drawn at the target size, so small
   pictures still come out 1024 wide) instead of ngx-image-cropper 7 (`ImageCropperModule`); all text is in `labels`.
-- Send page preview: a standalone component with Android, iPhone and browser mock-ups (ZippDrive has one), the light/
+- Send page preview: a standalone component with Android, iPhone and browser mock-ups (the earlier version had one), the light/
   dark toggle as `aria-pressed` buttons, tokens configurable (`tokens`), and right-to-left text.
 
 ## Contract

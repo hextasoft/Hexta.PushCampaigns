@@ -14,7 +14,7 @@ export type PushImageTheme = 'light' | 'dark';
 let pickerIds = 0;
 
 /**
- * Light and dark pictures for one language, ported from ZippDrive's `notification-image-picker`:
+ * Light and dark pictures for one language, based on our earlier notification picture picker:
  * - type and size are checked against the configuration first;
  * - a picture of exactly the target size (1024 × 512 for 2:1) is uploaded as it is;
  * - a larger picture of the right shape is scaled down on a canvas;

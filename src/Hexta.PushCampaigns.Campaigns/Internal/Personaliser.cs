@@ -4,7 +4,7 @@ namespace Hexta.PushCampaigns.Campaigns.Internal;
 
 /// <summary>
 /// Replaces personalisation words such as <c>{FirstName}</c> with a recipient's facts, after their language is
-/// chosen. Ported from ZippDrive's nudge template renderer: a missing fact becomes the fallback word ("there", or the
+/// chosen. Based on our earlier nudge template renderer: a missing fact becomes the fallback word ("there", or the
 /// configured word for the language, such as "நண்பரே"), and words that are not configured are left as typed
 /// (validation refuses them before a campaign can be scheduled). The rendered text is what goes into the
 /// notification, so the provider's payload-size check measures it.

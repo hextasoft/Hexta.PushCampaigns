@@ -48,7 +48,7 @@ function pick(theme: PushImageTheme, chosen: File) {
   fireEvent.change(screen.getByTestId(`file-${theme}`), { target: { files: [chosen] } });
 }
 
-describe('ImagePicker (ported from ZippDrive)', () => {
+describe('ImagePicker', () => {
   beforeEach(() => {
     vi.mocked(core.readImageSize).mockResolvedValue({ width: 1024, height: 512 });
     vi.mocked(core.renderToTarget).mockResolvedValue(jpeg(500));

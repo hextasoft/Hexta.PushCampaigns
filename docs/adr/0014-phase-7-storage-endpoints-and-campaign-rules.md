@@ -7,7 +7,7 @@ Date: 1 Dec 2026. Status: accepted (Velkumar, decisions of 1 Dec; built by the D
 Phase 5 built the campaign engine with an in-memory store. Phase 7 adds the database store and the HTTP endpoints
 that the Angular pages (`@hexta/push-campaigns`, phase 8) and the Flutter package (`hexta_push`) were being built
 against at the same time. While it was built the maintainer settled the open points below, and reviews of the other
-clients and of ZippDrive's own push code added requirements. ADRs 0012 and 0013 are used on other branches.
+clients and of our earlier push code added requirements. ADRs 0012 and 0013 are used on other branches.
 
 ## Decisions
 
@@ -51,19 +51,19 @@ clients and of ZippDrive's own push code added requirements. ADRs 0012 and 0013 
    (worked out from the tag: Arabic, Persian, Hebrew, Urdu… are right to left) that the editor gets in `/config`.
 9. **Text limits in text elements** (`StringInfo.LengthInTextElements`), so a Tamil letter with its vowel signs or
    an emoji counts once; the provider's payload check stays in UTF-8 bytes.
-10. **Personalisation** (ported from ZippDrive's renderer): `{FirstName}` and other configured words are filled per
+10. **Personalisation** (based on our earlier renderer): `{FirstName}` and other configured words are filled per
     recipient from their facts after the language is chosen, with a fallback word per language ("there", "நண்பரே").
     Unknown words are left as typed by the renderer and refused by validation. The rendered text is what the payload
     check measures.
 11. **Pictures by key.** Campaigns keep the picture store's key (`ImageKey`, `DarkImageKey`); the address is asked of
-    `IPushImageStore` when a campaign goes out, so signed addresses are fresh (they should last days, not ZippDrive's
+    `IPushImageStore` when a campaign goes out, so signed addresses are fresh (they should last days, not the earlier code's
     48 hours). Keys are new GUIDs, never made from campaign text, and the package never deletes a picture. Each
     language may have its own light and dark picture; dark falls back to light and back, and a language with neither
     uses the default language's. https addresses still work for products without a store.
 12. **Upload checks without an image library.** Type from the file's signature (JPEG, PNG, WebP), size against
     `Image:MaxBytes`, width and height from the header, shape against `Image:AspectRatio` as a warning unless
     `EnforceAspectRatio`. Server-side resizing is the optional `Hexta.PushCampaigns.Images.SkiaSharp` package (an
-    `IPushImageProcessor`, ported from ZippDrive: EXIF orientation, fill and crop to 1024 × 512, JPEG 82 stepping down
+    `IPushImageProcessor`, based on our earlier processor: EXIF orientation, fill and crop to 1024 × 512, JPEG 82 stepping down
     to 60 until ≤ 1 MB). SkiaSharp is MIT; Linux containers add `SkiaSharp.NativeAssets.Linux.NoDependencies`.
 
 ### Delivery report and devices

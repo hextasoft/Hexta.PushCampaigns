@@ -1,6 +1,6 @@
 import { cropSizeProblem, encodeUnderLimit, notificationImageRules, planImage } from './notification-image';
 
-describe('notification picture rules (ported from ZippDrive)', () => {
+describe('notification picture rules', () => {
   const rules = notificationImageRules({ maxBytes: 1048576, aspectRatio: '2:1' });
 
   it('takes the limits from the configuration', () => {

@@ -12,7 +12,7 @@ type Testable = {
   cropTheme: () => PushImageTheme | null;
 };
 
-describe('ImagePickerComponent (ported from ZippDrive)', () => {
+describe('ImagePickerComponent', () => {
   let http: HttpTestingController;
   let fixture: ComponentFixture<ImagePickerComponent>;
   let picker: ImagePickerComponent & Testable;

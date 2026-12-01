@@ -10,7 +10,7 @@ namespace Hexta.PushCampaigns.Images.SkiaSharp;
 /// (1024 × 512 by default, Android's big picture): turned the right way up from its EXIF orientation, scaled to fill
 /// and centre-cropped, transparency flattened onto white, and saved as JPEG starting at
 /// <see cref="ImageOptions.JpegQuality"/> and stepping down by 5 to <see cref="ImageOptions.MinJpegQuality"/> until it
-/// fits <see cref="ImageOptions.MaxBytes"/>. Ported from ZippDrive's notification picture processor. Thread-safe.
+/// fits <see cref="ImageOptions.MaxBytes"/>. Based on our earlier notification picture processor. Thread-safe.
 /// </summary>
 public sealed class SkiaSharpPushImageProcessor : IPushImageProcessor
 {

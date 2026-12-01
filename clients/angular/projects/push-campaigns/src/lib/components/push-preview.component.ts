@@ -9,7 +9,7 @@ let previewIds = 0;
 
 /**
  * How the push looks on Android, iPhone and in a browser, in light or dark mode (the light/dark toggle and the
- * `{FirstName}` sample come from ZippDrive's send page). A close likeness, not a pixel copy: each system decides the
+ * `{FirstName}` sample come from our earlier send page). A close likeness, not a pixel copy: each system decides the
  * final look, and phones show the picture when the notification is expanded.
  */
 @Component({

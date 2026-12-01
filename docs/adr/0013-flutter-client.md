@@ -77,7 +77,7 @@ Firebase itself.
 
 ## Addendum (1 Dec 2026, phase 8b): dark-mode pictures, "delivered", language and time zone
 
-We took the push code of our ZippDrive app as the starting point (its iPhone extension and its Android big-picture
+We took the push code of one of our earlier apps as the starting point (its iPhone extension and its Android big-picture
 drawing) and fixed what it lacked: no HTTP status or type check, no size or time limit, pictures kept in the
 documents folder for ever, and campaign text read as HTML.
 

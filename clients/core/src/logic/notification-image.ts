@@ -1,5 +1,5 @@
 /**
- * Picture rules for push notifications (Android "big picture": 2:1, 1024 × 512), ported from ZippDrive's
+ * Picture rules for push notifications (Android "big picture": 2:1, 1024 × 512), based on our earlier
  * `notification-image.constants.ts`. The numbers come from `GET /config` → `image` (max bytes, aspect ratio), so the
  * browser and the server use the same limits; only the 1024-pixel output width is fixed here.
  */
