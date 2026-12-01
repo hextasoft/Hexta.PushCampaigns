@@ -1,0 +1,110 @@
+<div class="nip" role="group" [attr.aria-labelledby]="id + '-label'">
+  <span class="hpc-label" [id]="id + '-label'">{{ settings.labels.imageLabel }}</span>
+  <span class="hpc-hint" [id]="id + '-hint'">{{ hint() }}</span>
+  <span class="hpc-hint">{{ autoNote() }}</span>
+
+  <div class="grid">
+    @for (theme of themes; track theme) {
+      <div class="slot" [attr.data-testid]="'slot-' + theme">
+        <span class="slot-label" [id]="id + '-' + theme">{{ slotName(theme) }}</span>
+        @if (theme === 'dark') {
+          <span class="hpc-hint">{{ settings.labels.imageDarkHint }}</span>
+        }
+        @if (urlFor(theme) && cropTheme() !== theme) {
+          <img
+            class="thumb"
+            [class.dark]="theme === 'dark'"
+            [src]="urlFor(theme)"
+            [alt]="(alt() || settings.labels.imageAlt) + ' (' + slotName(theme) + ')'"
+            [attr.data-testid]="'thumb-' + theme"
+          />
+        }
+        <div class="row">
+          <input
+            #file
+            class="hpc-sr-only"
+            type="file"
+            [attr.name]="id + '-' + theme"
+            [accept]="accept()"
+            tabindex="-1"
+            aria-hidden="true"
+            (change)="picked(theme, $any($event.target))"
+          />
+          <button
+            type="button"
+            class="hpc-btn hpc-btn--sm"
+            [disabled]="disabled() || uploading() !== null || cropTheme() === theme"
+            [attr.aria-label]="settings.text('imageChooseSlot', { slot: slotName(theme) })"
+            [attr.aria-describedby]="id + '-hint'"
+            [attr.aria-busy]="uploading() === theme || null"
+            (click)="file.click()"
+          >
+            {{ uploading() === theme ? settings.labels.imageUploading : urlFor(theme) ? settings.labels.imageReplace : settings.labels.imageChoose }}
+          </button>
+          @if (urlFor(theme) && uploading() !== theme) {
+            <button type="button" class="hpc-btn hpc-btn--sm hpc-btn--ghost" [disabled]="disabled()" (click)="clear(theme)">
+              {{ settings.text('imageRemoveSlot', { slot: slotName(theme) }) }}
+            </button>
+          }
+        </div>
+      </div>
+    }
+  </div>
+
+  @if (cropFile() && cropTheme(); as theme) {
+    <div class="cropper" data-testid="cropper" role="region" [attr.aria-label]="settings.text('cropTitle', { slot: slotName(theme), width: rules().targetWidth, height: rules().targetHeight, ratio: limits().aspectRatio || '2:1' })">
+      <div class="cropper-head">
+        <span>
+          {{ settings.text('cropTitle', { slot: slotName(theme), width: rules().targetWidth, height: rules().targetHeight, ratio: limits().aspectRatio || '2:1' }) }}
+          @if (cropSource(); as source) {
+            <span class="hpc-hint"> · {{ settings.text('cropSource', { width: source.width, height: source.height }) }}</span>
+          }
+        </span>
+        <button type="button" class="hpc-btn hpc-btn--sm" [disabled]="uploading() !== null" (click)="cancelCrop()">{{ settings.labels.cancel }}</button>
+      </div>
+      <div class="cropper-host">
+        <image-cropper
+          [imageFile]="cropFile()!"
+          [maintainAspectRatio]="true"
+          [aspectRatio]="rules().aspectRatio"
+          [resizeToWidth]="rules().targetWidth"
+          [onlyScaleDown]="false"
+          [alignImage]="'center'"
+          [autoCrop]="true"
+          [allowMoveImage]="true"
+          [resetCropOnAspectRatioChange]="true"
+          [imageQuality]="92"
+          [cropperFrameAriaLabel]="settings.labels.cropFrame"
+          [imageAltText]="settings.labels.imageAlt"
+          format="jpeg"
+          output="blob"
+          (imageCropped)="onCropped($event)"
+          (loadImageFailed)="onCropFailed()"
+        />
+      </div>
+      <p class="hpc-hint">{{ settings.text('cropHelp', { width: rules().targetWidth, height: rules().targetHeight }) }}</p>
+      @if (cropError()) {
+        <p class="hpc-error" role="alert">{{ cropError() }}</p>
+      } @else if (croppedBlob()) {
+        <p class="hpc-hint" role="status">{{ settings.text('cropReady', { width: rules().targetWidth, height: rules().targetHeight }) }}</p>
+      }
+      <div class="row">
+        <button
+          type="button"
+          class="hpc-btn hpc-btn--primary hpc-btn--sm"
+          [disabled]="!croppedBlob() || !!cropError() || uploading() !== null"
+          (click)="uploadCropped()"
+        >
+          {{ uploading() ? settings.labels.imageUploading : settings.labels.cropUpload }}
+        </button>
+      </div>
+    </div>
+  }
+
+  @if (error()) {
+    <p class="hpc-error" role="alert">{{ error() }}</p>
+  }
+  @if (notice()) {
+    <p class="hpc-hint" role="status">{{ notice() }}</p>
+  }
+</div>

@@ -1,0 +1,377 @@
+import { HttpErrorResponse, HttpInterceptorFn, HttpRequest, HttpResponse } from '@angular/common/http';
+import { Observable, delay, from, mergeMap, of, throwError } from 'rxjs';
+import type {
+  AudienceCountRequest,
+  Campaign,
+  CampaignListItem,
+  CampaignRequest,
+  CampaignResults,
+  Festival,
+  PushEditorConfig,
+  PushOption,
+  RecipientResult,
+  ScheduleRequest,
+} from '@hexta/push-campaigns';
+
+/**
+ * A pretend server for the demo: answers every route of docs/http-api.md from memory, so the pages can be tried
+ * without the .NET endpoints. Nothing leaves the browser.
+ */
+export const MOCK_BASE = '/api/push';
+
+const config: PushEditorConfig = {
+  sender: 'platform',
+  timeZone: 'Asia/Kolkata',
+  quietHours: { from: '21:00', to: '09:00' },
+  weeklyCap: 2,
+  defaultLanguage: 'en',
+  languages: [
+    { code: 'en', name: 'English' },
+    { code: 'hi', name: 'हिन्दी' },
+    { code: 'ta', name: 'தமிழ்' },
+    { code: 'ar', name: 'العربية', direction: 'Rtl' },
+    { code: 'zh', name: '中文' },
+    { code: 'es', name: 'Español' },
+  ],
+  text: { titleMax: 65, bodyMax: 240 },
+  image: { maxBytes: 1048576, aspectRatio: '2:1' },
+  devices: ['android', 'ios', 'browser'],
+  dimensions: [
+    { key: 'state', label: 'States', type: 'multiSelect' },
+    { key: 'plan', label: 'Plan', type: 'multiSelect' },
+    { key: 'role', label: 'Who', type: 'choice' },
+    { key: 'lastActive', label: 'Last active', type: 'daysAgo' },
+    { key: 'joined', label: 'Joined', type: 'daysAgo' },
+    { key: 'language', label: 'Language', type: 'language' },
+    { key: 'device', label: 'Device', type: 'device' },
+  ],
+  links: [
+    { key: 'plan', label: 'Plan & billing', path: '/business/plan' },
+    { key: 'whatsNew', label: 'What’s new', path: '/business/whats-new' },
+  ],
+};
+
+const options: Record<string, PushOption[]> = {
+  state: [
+    { value: '07', label: 'Delhi' },
+    { value: '09', label: 'Uttar Pradesh' },
+    { value: '19', label: 'West Bengal' },
+    { value: '24', label: 'Gujarat' },
+    { value: '27', label: 'Maharashtra' },
+    { value: '28', label: 'Andhra Pradesh' },
+    { value: '29', label: 'Karnataka' },
+    { value: '32', label: 'Kerala' },
+    { value: '33', label: 'Tamil Nadu' },
+    { value: '34', label: 'Puducherry' },
+    { value: '36', label: 'Telangana' },
+  ],
+  plan: [
+    { value: 'free', label: 'Free' },
+    { value: 'silver', label: 'Silver' },
+    { value: 'gold', label: 'Gold' },
+  ],
+  role: [
+    { value: 'owners', label: 'Owners only' },
+    { value: 'everyone', label: 'Owners and staff' },
+  ],
+};
+
+const festivals: Record<number, Festival[]> = {
+  2026: [
+    { key: 'christmas', name: 'Christmas', date: '2026-12-25', states: [], dateConfirmed: true },
+  ],
+  2027: [
+    { key: 'newYear', name: 'New Year', date: '2027-01-01', states: [], dateConfirmed: true },
+    { key: 'pongal', name: 'Pongal', date: '2027-01-14', states: ['33', '34'], dateConfirmed: true },
+    { key: 'makarSankranti', name: 'Makar Sankranti', date: '2027-01-14', states: ['24', '27', '29'], dateConfirmed: false },
+    { key: 'republicDay', name: 'Republic Day', date: '2027-01-26', states: [], dateConfirmed: true },
+  ],
+};
+
+interface Stored extends Campaign {
+  createdAtUtc: string;
+}
+
+let nextId = 4;
+const campaigns: Stored[] = [
+  {
+    id: '1',
+    name: 'Diwali 2026 – Gold offer',
+    status: 'sent',
+    content: [
+      { language: 'en', title: 'Happy Diwali!', body: 'Gold plan at 30% off till Sunday.', imageUrl: null, link: 'plan' },
+      { language: 'hi', title: 'दिवाली की शुभकामनाएँ!', body: 'गोल्ड प्लान पर 30% छूट, रविवार तक।', imageUrl: null, link: 'plan' },
+    ],
+    audience: { devices: ['android', 'ios', 'browser'], conditions: [{ key: 'plan', op: 'in', values: ['free', 'silver'] }] },
+    scheduledAtUtc: '2026-11-08T04:30:00Z',
+    sentAtUtc: '2026-11-08T04:30:00Z',
+    festival: 'diwali',
+    createdAtUtc: '2026-11-01T10:00:00Z',
+  },
+  {
+    id: '2',
+    name: 'New invoice themes',
+    status: 'scheduled',
+    content: [{ language: 'en', title: 'Fresh invoice themes', body: 'Five new themes for your bills. Try them today.', imageUrl: null, link: 'whatsNew' }],
+    audience: { devices: ['android', 'ios'], conditions: [{ key: 'lastActive', op: 'withinDays', days: 30 }] },
+    scheduledAtUtc: '2026-12-05T04:30:00Z',
+    festival: null,
+    createdAtUtc: '2026-11-28T10:00:00Z',
+  },
+  {
+    id: '3',
+    name: 'Come back offer',
+    status: 'draft',
+    content: [{ language: 'en', title: 'We miss you', body: 'Your shop is waiting. Silver free for a month.', imageUrl: null, link: null }],
+    audience: { devices: ['android'], conditions: [{ key: 'lastActive', op: 'olderThanDays', days: 60 }] },
+    scheduledAtUtc: null,
+    festival: null,
+    createdAtUtc: '2026-11-30T10:00:00Z',
+  },
+];
+
+function countFor(request: AudienceCountRequest) {
+  let people = 12480;
+  for (const condition of request.conditions) {
+    if (condition.values) people = Math.round(people * Math.min(1, 0.12 * condition.values.length + 0.05));
+    if (condition.op === 'withinDays') people = Math.round(people * Math.min(1, (condition.days ?? 0) / 90));
+    if (condition.op === 'olderThanDays') people = Math.round(people * 0.3);
+  }
+  people = Math.round(people * (request.devices.length / config.devices.length));
+  return {
+    people,
+    devices: Math.round(people * 1.3),
+    skippedOptedOut: Math.round(people * 0.04),
+    skippedCap: Math.round(people * 0.02),
+  };
+}
+
+function listItem(campaign: Stored): CampaignListItem {
+  const audience = countFor(campaign.audience).people;
+  const sent = campaign.status === 'sent' ? Math.round(audience * 0.94) : 0;
+  return {
+    id: campaign.id,
+    name: campaign.name,
+    status: campaign.status,
+    scheduledAtUtc: campaign.scheduledAtUtc,
+    sentAtUtc: campaign.sentAtUtc ?? null,
+    audienceCount: audience,
+    sent,
+    opened: Math.round(sent * 0.18),
+  };
+}
+
+/** A sending campaign moves on a little every time its report is asked for. */
+const progressById = new Map<string, number>();
+
+function results(campaign: Stored): CampaignResults {
+  const targeted = countFor(campaign.audience).people;
+  let sent = listItem(campaign).sent;
+  let progress: CampaignResults['progress'] = null;
+  if (campaign.status === 'sending') {
+    const done = Math.min(targeted, (progressById.get(campaign.id) ?? 0) + Math.ceil(targeted / 4));
+    progressById.set(campaign.id, done);
+    sent = done;
+    progress = { done, total: targeted };
+    if (done >= targeted) {
+      campaign.status = 'sent';
+      campaign.sentAtUtc = new Date().toISOString();
+      progress = null;
+    }
+  }
+  const counts = (share: number) => ({
+    sent: Math.round(sent * share),
+    delivered: Math.round(sent * share * 0.92),
+    failed: Math.round(sent * share * 0.01),
+    opened: Math.round(sent * share * 0.18),
+  });
+  const skipped = progress ? 0 : Math.round(sent * 0.1);
+  return {
+    status: campaign.status,
+    progress,
+    totals: { ...counts(1), targeted: progress ? targeted : sent + skipped, skipped, actions: Math.round(sent * 0.03) },
+    skippedByReason: skipped
+      ? [
+          { reason: 'optedOut', count: Math.round(sent * 0.05) },
+          { reason: 'noDevice', count: Math.round(sent * 0.02) },
+          { reason: 'quietHours', count: Math.round(sent * 0.01) },
+          { reason: 'weeklyCap', count: Math.round(sent * 0.015) },
+          { reason: 'noLanguageText', count: Math.round(sent * 0.005) },
+        ]
+      : [],
+    failedByReason: sent
+      ? [
+          { reason: 'Not registered', count: Math.round(sent * 0.007) },
+          { reason: 'Message too big', count: Math.round(sent * 0.003) },
+        ]
+      : [],
+    byLanguage: [
+      { language: 'en', ...counts(0.7) },
+      { language: 'hi', ...counts(0.3) },
+    ],
+    byDevice: [
+      { device: 'android', ...counts(0.72) },
+      { device: 'ios', ...counts(0.1) },
+      { device: 'browser', ...counts(0.18) },
+    ],
+    byDay: [
+      { date: '2026-11-08', ...counts(0.8) },
+      { date: '2026-11-09', ...counts(0.2) },
+    ],
+    byHour: [
+      { hourUtc: '2026-11-08T04:00:00Z', ...counts(0.5) },
+      { hourUtc: '2026-11-08T05:00:00Z', ...counts(0.3) },
+      { hourUtc: '2026-11-09T04:00:00Z', ...counts(0.2) },
+    ],
+  };
+}
+
+const people: RecipientResult[] = Array.from({ length: 57 }, (_, index) => {
+  const status = (['delivered', 'opened', 'failed', 'skipped', 'sent'] as const)[index % 5]!;
+  return {
+    name: ['Priya S', 'Arjun K', 'Fatima R', 'Wei L', null][index % 5] ?? null,
+    reference: `shop-${1000 + index}`,
+    status,
+    reason:
+      status === 'failed'
+        ? 'Not registered'
+        : status === 'skipped'
+          ? (['optedOut', 'weeklyCap', 'noDevice'] as const)[index % 3]!
+          : null,
+    device: (['android', 'ios', 'browser'] as const)[index % 3]!,
+    language: index % 2 ? 'hi' : 'en',
+    atUtc: status === 'skipped' ? null : '2026-11-08T04:31:00Z',
+  };
+});
+
+function details(page: number, status: string | null) {
+  const rows = people.filter((row) => !status || row.status === status);
+  const pageSize = 20;
+  return { items: rows.slice((page - 1) * pageSize, page * pageSize), total: rows.length, page, pageSize };
+}
+
+/** The people as CSV: names and references only, never device tokens. */
+function csv(): string {
+  const lines = people.map((row) =>
+    [row.name ?? '', row.reference ?? '', row.status, row.reason ?? '', row.device ?? '', row.language ?? ''].join(','),
+  );
+  return ['name,reference,status,reason,device,language', ...lines].join('\n');
+}
+
+function problem(status: number, title: string, errors?: Record<string, string[]>): Observable<never> {
+  return throwError(
+    () => new HttpErrorResponse({ status, statusText: title, error: { type: 'about:blank', title, status, errors } }),
+  );
+}
+
+function ok<T>(body: T, status = 200): Observable<HttpResponse<T>> {
+  return of(new HttpResponse({ status, body }));
+}
+
+function readAsDataUrl(file: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(file);
+  });
+}
+
+function handle(request: HttpRequest<unknown>): Observable<HttpResponse<unknown>> {
+  const url = new URL(request.urlWithParams, 'http://demo.local');
+  const path = url.pathname.slice(MOCK_BASE.length);
+  const query = (name: string) => url.searchParams.get(name) ?? request.params.get(name);
+  const find = (id: string) => campaigns.find((campaign) => campaign.id === id);
+  let match: RegExpExecArray | null;
+
+  if (request.method === 'GET' && path === '/config') return ok(config);
+  if (request.method === 'GET' && (match = /^\/dimensions\/([^/]+)\/options$/.exec(path))) {
+    return ok(options[decodeURIComponent(match[1]!)] ?? []);
+  }
+  if (request.method === 'GET' && path === '/festivals') return ok(festivals[Number(query('year'))] ?? []);
+  if (request.method === 'POST' && path === '/audience/count') return ok(countFor(request.body as AudienceCountRequest));
+  if (request.method === 'POST' && path === '/images') {
+    const file = (request.body as FormData).get('file') as File | null;
+    if (!file) return problem(400, 'One picture file is needed.');
+    return from(readAsDataUrl(file)).pipe(mergeMap((url) => ok({ url })));
+  }
+
+  if (path === '/campaigns' && request.method === 'GET') {
+    const status = query('status');
+    const page = Number(query('page') ?? 1);
+    const pageSize = Number(query('pageSize') ?? 20);
+    const rows = campaigns
+      .filter((campaign) => !status || campaign.status === status)
+      .sort((first, second) => second.createdAtUtc.localeCompare(first.createdAtUtc))
+      .map(listItem);
+    return ok({ items: rows.slice((page - 1) * pageSize, page * pageSize), total: rows.length, page, pageSize });
+  }
+  if (path === '/campaigns' && request.method === 'POST') {
+    const body = request.body as CampaignRequest;
+    if (!body.name) return problem(400, 'One or more validation errors occurred.', { name: ['Give the campaign a name.'] });
+    const campaign: Stored = {
+      ...body,
+      id: String(nextId++),
+      status: 'draft',
+      scheduledAtUtc: null,
+      createdAtUtc: new Date().toISOString(),
+    };
+    campaigns.push(campaign);
+    return ok(campaign, 201);
+  }
+
+  if (request.method === 'GET' && /^\/campaigns\/[^/]+\/results\.csv$/.test(path)) {
+    return ok(new Blob([csv()], { type: 'text/csv' }));
+  }
+
+  if ((match = /^\/campaigns\/([^/]+)(?:\/([a-z]+))?$/.exec(path))) {
+    const campaign = find(decodeURIComponent(match[1]!));
+    if (!campaign) return problem(404, 'No such campaign.');
+    const action = match[2];
+    if (!action && request.method === 'GET') return ok(campaign);
+    if (!action && request.method === 'PUT') {
+      if (campaign.status !== 'draft' && campaign.status !== 'scheduled') return problem(409, 'The campaign is sending.');
+      Object.assign(campaign, request.body as CampaignRequest);
+      return ok(campaign);
+    }
+    if (!action && request.method === 'DELETE') {
+      if (campaign.status !== 'draft' && campaign.status !== 'cancelled') return problem(409, 'Only drafts and cancelled campaigns can be deleted.');
+      campaigns.splice(campaigns.indexOf(campaign), 1);
+      return of(new HttpResponse({ status: 204 }));
+    }
+    if (action === 'schedule' && request.method === 'POST') {
+      const { sendAtUtc } = request.body as ScheduleRequest;
+      campaign.status = sendAtUtc ? 'scheduled' : 'sending';
+      campaign.scheduledAtUtc = sendAtUtc ?? new Date().toISOString();
+      return ok(campaign);
+    }
+    if (action === 'cancel' && request.method === 'POST') {
+      campaign.status = 'cancelled';
+      return ok(campaign);
+    }
+    if (action === 'duplicate' && request.method === 'POST') {
+      const copy: Stored = {
+        ...structuredClone(campaign),
+        id: String(nextId++),
+        name: `${campaign.name} (copy)`,
+        status: 'draft',
+        scheduledAtUtc: null,
+        sentAtUtc: null,
+        createdAtUtc: new Date().toISOString(),
+      };
+      campaigns.push(copy);
+      return ok(copy, 201);
+    }
+    if (action === 'test' && request.method === 'POST') return ok({ devices: 2, sent: 2, failed: 0 });
+    if (action === 'results' && request.method === 'GET') {
+      return query('details') === 'true' ? ok(details(Number(query('page') ?? 1), query('status'))) : ok(results(campaign));
+    }
+  }
+  return problem(404, `The demo server has no ${request.method} ${path}.`);
+}
+
+/** Answers `/api/push/*` from memory, a little slowly, like a real server. */
+export const mockPushBackend: HttpInterceptorFn = (request, next) => {
+  if (!request.url.startsWith(MOCK_BASE)) return next(request);
+  return handle(request).pipe(delay(250));
+};

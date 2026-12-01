@@ -1,0 +1,319 @@
+<div class="page">
+  <header class="hpc-page-header">
+    <div>
+      <a routerLink=".." class="hpc-link back">‹ {{ labels.back }}</a>
+      <h1>{{ campaignId() || routeId() ? labels.editorEditTitle : labels.editorNewTitle }}</h1>
+    </div>
+    @if (campaignId() && (status() === 'sent' || status() === 'sending')) {
+      <a class="hpc-btn" [routerLink]="['..', campaignId(), 'results']">{{ labels.actionResults }}</a>
+    }
+  </header>
+
+  @if (loadError()) {
+    <div class="hpc-note hpc-note--danger" role="alert">
+      {{ labels.loadFailed }}
+      <button type="button" class="hpc-link" (click)="retryLoad()">{{ labels.retry }}</button>
+    </div>
+  } @else if (!draft() || !config()) {
+    <p class="hpc-hint" role="status">{{ labels.loading }}</p>
+  } @else {
+    @let form = draft()!;
+    @let setup = config()!;
+
+    @if (readOnly()) {
+      <p class="hpc-note hpc-note--warning">{{ settings.text('editorReadOnly', { status: store.statusName(status()).toLowerCase() }) }}</p>
+    }
+
+    <div class="layout">
+      <fieldset class="form" [disabled]="readOnly() || busy() !== null">
+        <!-- Name -->
+        <section class="hpc-card" aria-labelledby="hpc-sec-name">
+          <h2 id="hpc-sec-name">{{ labels.sectionName }}</h2>
+          <div class="hpc-field">
+            <label class="hpc-label" for="hpc-name">{{ labels.nameLabel }}</label>
+            <input
+              id="hpc-name"
+              class="hpc-input"
+              type="text"
+              autocomplete="off"
+              maxlength="200"
+              [placeholder]="labels.namePlaceholder"
+              [value]="form.name"
+              (input)="setName($any($event.target).value)"
+              aria-describedby="hpc-name-hint"
+            />
+            <span id="hpc-name-hint" class="hpc-hint">{{ labels.nameHint }}</span>
+          </div>
+        </section>
+
+        <!-- Festival ideas -->
+        @if ((festivals().length && !readOnly()) || chosenFestival()) {
+          <section class="hpc-card" aria-labelledby="hpc-sec-festivals">
+            <h2 id="hpc-sec-festivals">{{ labels.sectionFestivals }}</h2>
+            @if (chosenFestival(); as festival) {
+              <p class="chosen">
+                <span class="hpc-badge hpc-badge--scheduled">{{ settings.text('festivalChosen', { name: festival.name }) }}</span>
+                @if (!readOnly()) {
+                  <button type="button" class="hpc-link" (click)="clearFestival()">{{ labels.festivalClear }}</button>
+                }
+              </p>
+            }
+            @if (!readOnly() && festivals().length) {
+            <p class="hpc-hint">{{ labels.festivalsHint }}</p>
+            <ul class="festivals">
+              @for (festival of festivals(); track festival.key + festival.date) {
+                <li>
+                  <span class="festival-name">{{ festival.name }}</span>
+                  <span class="hpc-hint">
+                    {{ festivalDate(festival) }}
+                    @if (!festival.dateConfirmed) {
+                      ({{ labels.festivalDateNotConfirmed }})
+                    }
+                  </span>
+                  <button
+                    type="button"
+                    class="hpc-btn hpc-btn--sm"
+                    [attr.aria-label]="settings.text('festivalUseLabel', { name: festival.name, date: festivalDate(festival) })"
+                    (click)="useFestival(festival)"
+                  >
+                    {{ labels.festivalUse }}
+                  </button>
+                </li>
+              }
+            </ul>
+            }
+          </section>
+        }
+
+        <!-- Message -->
+        <section class="hpc-card" aria-labelledby="hpc-sec-content">
+          <h2 id="hpc-sec-content">{{ labels.sectionContent }}</h2>
+          @if (setup.languages.length > 1) {
+            <p class="hpc-hint">{{ settings.text('contentHint', { language: store.languageName(setup.defaultLanguage) }) }}</p>
+          }
+          @if (languageTabs().length > 1) {
+            <hpc-tabs [options]="languageTabs()" [(value)]="activeLanguage" [label]="labels.contentLanguages" idPrefix="hpc-lang" panelId="hpc-lang-panel" />
+          }
+          @if (addable().length && !readOnly()) {
+            <div class="add-language">
+              <label class="hpc-label" for="hpc-add-language">{{ labels.languageAddLabel }}</label>
+              <div class="add-row">
+                <select #languagePick id="hpc-add-language" class="hpc-select" data-no-dirty>
+                  <option value="" selected>{{ labels.languageChoose }}</option>
+                  @for (language of addable(); track language.code) {
+                    <option [value]="language.code" [attr.lang]="language.code" [attr.dir]="store.languageDirection(language.code)">{{ language.name }}</option>
+                  }
+                </select>
+                <button type="button" class="hpc-btn" (click)="addLanguage(languagePick)">{{ labels.languageAdd }}</button>
+              </div>
+            </div>
+          }
+          <div
+            id="hpc-lang-panel"
+            class="content"
+            [attr.role]="languageTabs().length > 1 ? 'tabpanel' : null"
+            [attr.aria-labelledby]="languageTabs().length > 1 ? 'hpc-lang-' + activeLanguage() : null"
+          >
+            @let content = activeContent();
+            @if (!isDefaultActive() && !readOnly()) {
+              <button type="button" class="hpc-btn hpc-btn--sm hpc-btn--ghost remove-language" (click)="removeActiveLanguage()">
+                {{ settings.text('languageRemove', { language: store.languageName(activeLanguage()) }) }}
+              </button>
+            }
+            <div class="hpc-field">
+              <div class="label-row">
+                <label class="hpc-label" for="hpc-title">{{ labels.titleLabel }}</label>
+                <span class="hpc-hint" [class.over]="isOver(content.title, setup.text.titleMax)" id="hpc-title-count" aria-live="polite">
+                  {{ counter(content.title, setup.text.titleMax) }}
+                </span>
+              </div>
+              <input
+                id="hpc-title"
+                class="hpc-input"
+                type="text"
+                autocomplete="off"
+                [attr.lang]="activeLanguage()"
+                [attr.dir]="activeDirection()"
+                [value]="content.title"
+                [attr.aria-invalid]="isOver(content.title, setup.text.titleMax) || null"
+                aria-describedby="hpc-title-count"
+                (input)="setContent('title', $any($event.target).value)"
+              />
+            </div>
+            <div class="hpc-field">
+              <div class="label-row">
+                <label class="hpc-label" for="hpc-body">{{ labels.bodyLabel }}</label>
+                <span class="hpc-hint" [class.over]="isOver(content.body, setup.text.bodyMax)" id="hpc-body-count" aria-live="polite">
+                  {{ counter(content.body, setup.text.bodyMax) }}
+                </span>
+              </div>
+              <textarea
+                id="hpc-body"
+                class="hpc-input"
+                rows="4"
+                [attr.lang]="activeLanguage()"
+                [attr.dir]="activeDirection()"
+                [value]="content.body"
+                [attr.aria-invalid]="isOver(content.body, setup.text.bodyMax) || null"
+                aria-describedby="hpc-body-count"
+                (input)="setContent('body', $any($event.target).value)"
+              ></textarea>
+              @if (tokensHint()) {
+                <span class="hpc-hint" data-testid="tokens-hint">{{ tokensHint() }}</span>
+              }
+            </div>
+            <hpc-image-picker
+              [imageUrl]="content.imageUrl"
+              [limits]="setup.image"
+              [disabled]="readOnly()"
+              [alt]="settings.text('imagePreviewAlt', { language: store.languageName(activeLanguage()) })"
+              [imageUrlDark]="content.imageUrlDark"
+              (imageUrlChange)="setContent('imageUrl', $event)"
+              (imageUrlDarkChange)="setContent('imageUrlDark', $event)"
+            />
+          </div>
+
+          <div class="hpc-field">
+            <label class="hpc-label" for="hpc-link">{{ labels.linkLabel }}</label>
+            <select id="hpc-link" class="hpc-select" [value]="linkChoice()" (change)="setLinkChoice($any($event.target).value)">
+              <option value="" [selected]="linkChoice() === ''">{{ labels.linkNone }}</option>
+              @for (link of setup.links; track link.key) {
+                <option [value]="link.key" [selected]="linkChoice() === link.key">{{ link.label }}</option>
+              }
+              <option [value]="webLink" [selected]="linkChoice() === webLink">{{ labels.linkWeb }}</option>
+            </select>
+            @if (linkChoice() === webLink) {
+              <label class="hpc-label" for="hpc-link-url">{{ labels.linkUrlLabel }}</label>
+              <input
+                id="hpc-link-url"
+                class="hpc-input"
+                type="url"
+                inputmode="url"
+                autocomplete="off"
+                [placeholder]="labels.linkUrlPlaceholder"
+                [value]="form.link ?? ''"
+                (input)="setWebLink($any($event.target).value)"
+              />
+            }
+            @if (linkOpens(); as target) {
+              <span class="hpc-hint">{{ settings.text('linkOpens', { target }) }}</span>
+            }
+          </div>
+        </section>
+
+        <!-- Audience -->
+        <section class="hpc-card" aria-labelledby="hpc-sec-audience">
+          <h2 id="hpc-sec-audience">{{ labels.sectionAudience }}</h2>
+          <hpc-audience-builder
+            [config]="setup"
+            [devices]="form.devices"
+            (devicesChange)="setDevices($event)"
+            [conditions]="form.conditions"
+            (conditionsChange)="setConditions($event)"
+            [disabled]="readOnly()"
+            (counted)="audienceCount.set($event)"
+          />
+        </section>
+
+        <!-- Schedule -->
+        <section class="hpc-card" aria-labelledby="hpc-sec-schedule">
+          <h2 id="hpc-sec-schedule">{{ labels.sectionSchedule }}</h2>
+          <div class="choices" role="radiogroup" aria-labelledby="hpc-sec-schedule">
+            <label class="hpc-check">
+              <input type="radio" name="hpc-schedule" value="now" [checked]="form.scheduleMode === 'now'" (change)="setScheduleMode('now')" />
+              <span>{{ labels.scheduleNow }}</span>
+            </label>
+            <label class="hpc-check">
+              <input type="radio" name="hpc-schedule" value="later" [checked]="form.scheduleMode === 'later'" (change)="setScheduleMode('later')" />
+              <span>{{ labels.scheduleLater }}</span>
+            </label>
+          </div>
+          @if (form.scheduleMode === 'later') {
+            <div class="when">
+              <div class="hpc-field">
+                <label class="hpc-label" for="hpc-date">{{ labels.scheduleDate }}</label>
+                <input id="hpc-date" class="hpc-input" type="date" [min]="today()" [value]="form.scheduleDate" (input)="setSchedule('scheduleDate', $any($event.target).value)" />
+              </div>
+              <div class="hpc-field">
+                <label class="hpc-label" for="hpc-time">{{ labels.scheduleTime }}</label>
+                <input id="hpc-time" class="hpc-input" type="time" step="300" [value]="form.scheduleTime" (input)="setSchedule('scheduleTime', $any($event.target).value)" />
+              </div>
+            </div>
+            <p class="hpc-hint">{{ settings.text('scheduleTimeZone', { timeZone: setup.timeZone }) }}</p>
+          }
+          @if (quietDelay() === 'now') {
+            <p class="hpc-note hpc-note--warning" role="status">{{ settings.text('quietHoursNow', { to: quietTo() }) }}</p>
+          } @else if (quietDelay() === 'picked') {
+            <p class="hpc-note hpc-note--warning" role="status">{{ settings.text('quietHoursPicked', { to: quietTo() }) }}</p>
+          }
+          <ul class="rules hpc-hint">
+            @if (hasQuietHours()) {
+              <li>{{ settings.text('quietHoursRule', { from: quietFrom(), to: quietTo() }) }}</li>
+            }
+            <li>{{ settings.text('weeklyCapRule', { cap: setup.weeklyCap }) }}</li>
+          </ul>
+        </section>
+      </fieldset>
+
+      <aside class="side">
+        <section class="hpc-card preview" aria-labelledby="hpc-sec-preview">
+          <h2 id="hpc-sec-preview">{{ labels.sectionPreview }}</h2>
+          @if (languageTabs().length > 1) {
+            <p class="hpc-hint">{{ store.languageName(activeLanguage()) }}</p>
+          }
+          <hpc-push-preview
+            [title]="previewContent().title"
+            [body]="previewContent().body"
+            [imageUrl]="previewContent().imageUrl"
+            [imageUrlDark]="previewContent().imageUrlDark"
+            [imageNote]="previewContent().imageNote"
+            [dir]="activeDirection()"
+            [lang]="activeLanguage()"
+            [devices]="form.devices.length ? form.devices : setup.devices"
+          />
+        </section>
+
+        @if (!readOnly()) {
+          <section class="hpc-card actions" aria-label="{{ labels.save }}">
+            @if (problemTexts().length || serverMessages().length) {
+              <div class="hpc-note hpc-note--danger" role="alert">
+                <p>{{ labels.fixProblems }}</p>
+                <ul>
+                  @for (text of problemTexts(); track $index) {
+                    <li>{{ text }}</li>
+                  }
+                  @for (text of serverMessages(); track $index) {
+                    <li>{{ text }}</li>
+                  }
+                </ul>
+              </div>
+            }
+            <div class="status" role="status" aria-live="polite">
+              @if (notice(); as message) {
+                <p class="hpc-note" [class.hpc-note--success]="message.tone === 'success'" [class.hpc-note--danger]="message.tone === 'danger'">
+                  {{ message.text }}
+                </p>
+              }
+            </div>
+            <button
+              type="button"
+              class="hpc-btn hpc-btn--primary"
+              [disabled]="busy() !== null"
+              [attr.aria-busy]="busy() === 'send' || null"
+              (click)="send()"
+            >
+              {{ busy() === 'send' ? labels.saving : form.scheduleMode === 'now' ? labels.sendSubmit : labels.scheduleSubmit }}
+            </button>
+            <button type="button" class="hpc-btn" [disabled]="busy() !== null" [attr.aria-busy]="busy() === 'save' || null" (click)="saveDraft()">
+              {{ busy() === 'save' ? labels.saving : labels.saveDraft }}
+            </button>
+            <button type="button" class="hpc-btn hpc-btn--ghost" [disabled]="busy() !== null" [attr.aria-busy]="busy() === 'test' || null" (click)="testSend()">
+              {{ busy() === 'test' ? labels.testSending : labels.testSend }}
+            </button>
+            <p class="hpc-hint">{{ labels.testNote }}</p>
+          </section>
+        }
+      </aside>
+    </div>
+  }
+</div>

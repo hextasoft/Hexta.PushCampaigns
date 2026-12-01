@@ -1,0 +1,22 @@
+{
+  "name": "@hexta/push-campaigns",
+  "version": "0.1.0",
+  "description": "Angular pages for push campaigns: list, editor with audience builder and preview, and results. Works with the Hexta.PushCampaigns.AspNetCore endpoints.",
+  "license": "MIT",
+  "author": "HextaSoft Digital Solutions",
+  "keywords": ["angular", "push", "notifications", "campaigns", "fcm", "web-push"],
+  "peerDependencies": {
+    "@angular/common": "^22.2.0",
+    "@angular/core": "^22.2.0",
+    "@angular/router": "^22.2.0",
+    "ngx-image-cropper": "^9.1.7",
+    "rxjs": "^7.8.0"
+  },
+  "dependencies": {
+    "tslib": "^2.3.0"
+  },
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/public-api.ts"
+  }
+}

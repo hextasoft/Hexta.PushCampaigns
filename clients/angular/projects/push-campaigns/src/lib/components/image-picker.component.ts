@@ -1,0 +1,232 @@
+import { ChangeDetectionStrategy, Component, computed, inject, input, output, signal } from '@angular/core';
+import { ImageCroppedEvent, ImageCropperComponent } from 'ngx-image-cropper';
+import { firstValueFrom } from 'rxjs';
+import { PushCampaignsApi } from '../api';
+import { checkImageFile, readImageSize } from '../logic/image-check';
+import { cropSizeProblem, notificationImageRules, planImage, renderToTarget } from '../logic/notification-image';
+import { PushCampaignsSettings } from '../options';
+import { problemMessages } from '../ui/problem';
+import { HPC_BASE_STYLES } from '../ui/styles';
+
+export type PushImageTheme = 'light' | 'dark';
+
+let pickerIds = 0;
+
+/**
+ * Light and dark pictures for one language, ported from ZippDrive's `notification-image-picker`:
+ * - type and size are checked against the configuration first;
+ * - a picture of exactly the target size (1024 × 512 for 2:1) is uploaded as it is;
+ * - a larger picture of the right shape is scaled down on a canvas;
+ * - anything else opens a cropper (ngx-image-cropper) locked to the shape, whose result is 1024 wide;
+ * - scaled and cropped pictures are encoded as JPEG, lowering the quality until they fit the size limit;
+ * - uploads go to `POST /images` (multipart, one file → `{ url }`); a refusal is shown as the server gives it.
+ * The dark picture is optional: phones in dark mode fall back to the light one.
+ */
+@Component({
+  selector: 'hpc-image-picker',
+  imports: [ImageCropperComponent],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  templateUrl: './image-picker.component.html',
+  styles: [HPC_BASE_STYLES, `
+    .nip { display: flex; flex-direction: column; gap: 10px; }
+    .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+    .slot { display: flex; flex-direction: column; gap: 6px; padding: 10px; border: 1px dashed var(--_border); border-radius: var(--_radius-sm); min-width: 0; }
+    .slot-label { font-weight: 600; font-size: 0.875rem; }
+    .thumb { display: block; width: 100%; aspect-ratio: 2 / 1; object-fit: cover; border-radius: var(--_radius-sm); border: 1px solid var(--_border); background: var(--_surface-muted); }
+    .thumb.dark { background: #1c1c1e; }
+    .row { display: flex; gap: 6px; flex-wrap: wrap; }
+    .cropper { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid var(--_border); border-radius: var(--_radius-sm); background: var(--_surface-muted); }
+    .cropper-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .cropper-host { max-width: 640px; }
+    @media (max-width: 480px) { .grid { grid-template-columns: minmax(0, 1fr); } }
+  `],
+})
+export class ImagePickerComponent {
+  protected readonly settings = inject(PushCampaignsSettings);
+  private readonly api = inject(PushCampaignsApi);
+  protected readonly id = `hpc-image-${++pickerIds}`;
+
+  readonly imageUrl = input<string | null>(null);
+  readonly imageUrlDark = input<string | null>(null);
+  /** `GET /config` → `image`. */
+  readonly limits = input.required<{ maxBytes: number; aspectRatio: string }>();
+  readonly disabled = input(false);
+  /** Describes the picture for screen readers (e.g. "Picture for தமிழ்"). */
+  readonly alt = input<string | null>(null);
+  readonly imageUrlChange = output<string | null>();
+  readonly imageUrlDarkChange = output<string | null>();
+
+  protected readonly themes: PushImageTheme[] = ['light', 'dark'];
+  protected readonly rules = computed(() => notificationImageRules(this.limits()));
+  protected readonly accept = computed(() => this.rules().allowedMimeTypes.join(','));
+  protected readonly uploading = signal<PushImageTheme | null>(null);
+  protected readonly error = signal<string | null>(null);
+  protected readonly notice = signal<string | null>(null);
+
+  // Cropper state
+  protected readonly cropTheme = signal<PushImageTheme | null>(null);
+  protected readonly cropFile = signal<File | null>(null);
+  protected readonly cropSource = signal<{ width: number; height: number } | null>(null);
+  protected readonly croppedBlob = signal<Blob | null>(null);
+  protected readonly cropError = signal<string | null>(null);
+
+  protected readonly hint = computed(() =>
+    this.settings.text('imageHint', {
+      size: this.settings.bytes(this.limits().maxBytes),
+      ratio: this.limits().aspectRatio || '2:1',
+      exampleWidth: this.rules().targetWidth,
+      exampleHeight: this.rules().targetHeight,
+    }),
+  );
+  protected readonly autoNote = computed(() =>
+    this.settings.text('imageAutoNote', {
+      width: this.rules().targetWidth,
+      height: this.rules().targetHeight,
+      ratio: this.limits().aspectRatio || '2:1',
+    }),
+  );
+
+  /** Reads the pixel size (replaceable in tests). */
+  protected measure: (file: Blob) => Promise<{ width: number; height: number }> = readImageSize;
+  /** Scales or re-encodes on a canvas (replaceable in tests). */
+  protected render: typeof renderToTarget = renderToTarget;
+
+  protected slotName(theme: PushImageTheme): string {
+    return theme === 'light' ? this.settings.labels.imageLight : this.settings.labels.imageDark;
+  }
+
+  protected urlFor(theme: PushImageTheme): string | null {
+    return theme === 'light' ? this.imageUrl() : this.imageUrlDark();
+  }
+
+  protected async picked(theme: PushImageTheme, input: HTMLInputElement): Promise<void> {
+    const file = input.files?.[0];
+    input.value = '';
+    if (file) await this.choose(theme, file);
+  }
+
+  /** Checks a picked file and uploads it, scales it, or opens the cropper (public for tests and drag and drop). */
+  async choose(theme: PushImageTheme, file: File): Promise<void> {
+    this.error.set(null);
+    this.notice.set(null);
+    const problem = checkImageFile(file, this.limits());
+    if (problem) {
+      this.error.set(
+        problem.kind === 'notImage'
+          ? this.settings.labels.imageNotImage
+          : this.settings.text('imageTooBig', {
+              size: this.settings.bytes(problem.bytes),
+              max: this.settings.bytes(problem.maxBytes),
+            }),
+      );
+      return;
+    }
+    let size: { width: number; height: number };
+    try {
+      size = await this.measure(file);
+    } catch {
+      this.error.set(this.settings.labels.imageUnreadable);
+      return;
+    }
+    const rules = this.rules();
+    const plan = planImage(size, rules);
+    if (plan === 'asIs') {
+      await this.upload(theme, file);
+      return;
+    }
+    if (plan === 'scale') {
+      try {
+        const scaled = await this.render(file, rules);
+        if (scaled) {
+          await this.upload(theme, this.asFile(scaled, theme));
+          return;
+        }
+      } catch {
+        // Fall through to the cropper, as the original does.
+      }
+    }
+    this.cropTheme.set(theme);
+    this.cropFile.set(file);
+    this.cropSource.set(size);
+    this.croppedBlob.set(null);
+    this.cropError.set(null);
+  }
+
+  protected onCropped(event: ImageCroppedEvent): void {
+    if (!event.blob) return;
+    this.croppedBlob.set(event.blob);
+    const problem = cropSizeProblem({ width: event.width ?? 0, height: event.height ?? 0 }, this.rules());
+    this.cropError.set(problem ? this.settings.text('cropWrongSize', problem) : null);
+  }
+
+  protected onCropFailed(): void {
+    this.error.set(this.settings.labels.cropFailed);
+    this.cancelCrop();
+  }
+
+  protected cancelCrop(): void {
+    this.cropTheme.set(null);
+    this.cropFile.set(null);
+    this.cropSource.set(null);
+    this.croppedBlob.set(null);
+    this.cropError.set(null);
+  }
+
+  protected async uploadCropped(): Promise<void> {
+    const theme = this.cropTheme();
+    const blob = this.croppedBlob();
+    if (!theme || !blob) {
+      this.cropError.set(this.settings.labels.cropWait);
+      return;
+    }
+    if (this.cropError()) return;
+    let output: Blob | null = blob;
+    const rules = this.rules();
+    if (rules.maxFileSizeBytes > 0 && blob.size > rules.maxFileSizeBytes) {
+      // Lower the quality step by step until it fits.
+      output = await this.render(blob, rules).catch(() => null);
+    }
+    if (!output) {
+      this.cropError.set(this.settings.text('imageStillTooBig', { max: this.settings.bytes(rules.maxFileSizeBytes) }));
+      return;
+    }
+    if (await this.upload(theme, this.asFile(output, theme))) this.cancelCrop();
+  }
+
+  protected clear(theme: PushImageTheme): void {
+    if (this.cropTheme() === theme) this.cancelCrop();
+    this.error.set(null);
+    this.notice.set(null);
+    (theme === 'light' ? this.imageUrlChange : this.imageUrlDarkChange).emit(null);
+  }
+
+  private asFile(blob: Blob, theme: PushImageTheme): File {
+    return new File([blob], `push-${theme}.jpg`, { type: blob.type || 'image/jpeg' });
+  }
+
+  private async upload(theme: PushImageTheme, file: File): Promise<boolean> {
+    this.uploading.set(theme);
+    try {
+      const result = await firstValueFrom(this.api.uploadImage(file));
+      (theme === 'light' ? this.imageUrlChange : this.imageUrlDarkChange).emit(result.url);
+      this.notice.set(
+        this.settings.text('imageUploaded', {
+          slot: this.slotName(theme),
+          width: this.rules().targetWidth,
+          height: this.rules().targetHeight,
+        }),
+      );
+      return true;
+    } catch (error) {
+      const messages = problemMessages(error);
+      this.error.set(
+        messages.length
+          ? this.settings.text('imageRefused', { reason: messages.join(' ') })
+          : this.settings.labels.imageUploadFailed,
+      );
+      return false;
+    } finally {
+      this.uploading.set(null);
+    }
+  }
+}

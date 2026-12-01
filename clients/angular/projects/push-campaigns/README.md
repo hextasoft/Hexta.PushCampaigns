@@ -1,0 +1,236 @@
+# @hexta/push-campaigns
+
+Angular pages for push campaigns: the campaign list, a full-page editor (message per language, light and dark
+pictures with a cropper, link, audience builder with a live count, schedule with quiet hours, festival ideas, phone
+preview, test send) and a delivery report. They talk to the endpoints of `Hexta.PushCampaigns.AspNetCore`
+([HTTP contract](../../../../docs/http-api.md)) and know nothing about the product they run in: the product configures
+them and maps its own colours onto them.
+
+> **Pre-release.** Not on npmjs.com yet; the API may still change.
+
+- Angular 22 (standalone components, `OnPush`, signals, `httpResource`).
+- Peer dependencies: `@angular/core`, `@angular/common`, `@angular/router` 22.2 or later, `rxjs` 7.8, and
+  [`ngx-image-cropper`](https://github.com/Mawi137/ngx-image-cropper) 9.1 (MIT, supports Angular 17.3 and later;
+  used only for the picture cropper).
+- No global styles, no icon set.
+
+## Install
+
+Until it is published, build it and install the folder:
+
+```bash
+cd clients/angular
+npm ci
+npx ng build push-campaigns          # → dist/push-campaigns
+# in the product:
+npm install ngx-image-cropper@^9.1.7 ../path/to/clients/angular/dist/push-campaigns
+```
+
+## Configure
+
+```ts
+// app.config.ts
+import { provideHttpClient } from '@angular/common/http';
+import { provideRouter, withComponentInputBinding } from '@angular/router';
+import { providePushCampaigns } from '@hexta/push-campaigns';
+
+export const appConfig: ApplicationConfig = {
+  providers: [
+    provideRouter(routes, withComponentInputBinding()),
+    provideHttpClient(withInterceptors([authInterceptor])),   // the product's own sign-in
+    providePushCampaigns({
+      apiBaseUrl: '/api/push',            // where the product mapped MapPushCampaigns(...)
+      sender: 'platform',                 // or 'tenant' (wording only; the server decides access)
+    }),
+  ],
+};
+```
+
+| Option | Default | What it does |
+|---|---|---|
+| `apiBaseUrl` | (required) | Prefix of every route, e.g. `/api/push`. A trailing slash is fine. |
+| `sender` | (required) | `'platform'` (the product's own users) or `'tenant'` (a business's customers). Changes wording. |
+| `linkResolver` | the link's `path` | `(link) => string`: what "Opens …" shows for a configured link, e.g. a full address. |
+| `labels` | English | Any UI text, by key (see `DEFAULT_PUSH_CAMPAIGN_LABELS`). `{placeholders}` are filled in. |
+| `dateFormat` | `d MMM y, h:mm a` style | `Intl.DateTimeFormatOptions`, or `(utcIso, timeZone) => string`. Times are always shown in the time zone from `GET /config`. |
+| `locale` | browser | Locale for numbers and dates (`'en-IN'` gives 12,34,567). |
+| `tokens` | `[{ token: 'FirstName', sample: 'Priya' }]` | Personalisation tokens the server fills in; the preview shows the sample. `[]` hides the hint. |
+| `largeAudience` | 1,000 | From this many people up, the send confirmation is a warning ("Send to about 12,480 people?"). |
+| `festivalStatesDimension` | `'state'` | The dimension whose values are the festival calendar's state codes; `null` = never preselect. |
+| `festivalDaysAhead` | 60 | How far ahead festival ideas reach. |
+| `confirm` | built-in `<dialog>` | `(request) => Promise<boolean>` to use the product's own confirmation dialog. |
+| `audienceCountDebounceMs` | 400 | Wait after a change before counting the audience again. |
+
+Text can be changed one key at a time:
+
+```ts
+providePushCampaigns({
+  apiBaseUrl: '/api/push',
+  sender: 'tenant',
+  labels: { listTitle: 'Offers to customers', appName: 'Sharma Stores', testSend: 'Send a test to my phone' },
+});
+```
+
+## Routes
+
+```ts
+export const routes: Routes = [
+  {
+    path: 'admin/campaigns',
+    canActivate: [adminGuard],                       // the product's own guard
+    loadChildren: () => import('@hexta/push-campaigns').then((m) => m.pushCampaignsRoutes),
+  },
+];
+```
+
+| Path | Page |
+|---|---|
+| `''` | `CampaignListPage`: status tabs, pagination, sent and opened at a glance, edit / report / duplicate / use again / cancel / delete (each asks first) |
+| `new` | `CampaignEditorPage`: a new campaign |
+| `:id` | `CampaignEditorPage`: a draft or scheduled campaign (read-only once sending, sent or cancelled) |
+| `:id/results` | `CampaignResultsPage`: the delivery report |
+
+The editor routes have `canDeactivate: [pushCampaignsUnsavedChangesGuard]` ("Leave this page?" when there are unsaved
+changes), and the editor also warns on closing the tab. A product mounting the pages on its own routes adds the guard
+itself; the editor implements `HasUnsavedChanges`. Products with their own "unsaved changes" interceptor should not
+count `POST …/audience/count`, `…/test` or `…/images` as saves.
+
+Also exported: `PushPreviewComponent`, `AudienceBuilderComponent`, `ImagePickerComponent`, `PushCampaignsApi`,
+`PushConfigStore`, `PushConfirmService`, helpers (`languageDirection`, `countCharacters`, `applyTokens`,
+`notificationImageRules`, `planImage`, `funnel`) and the HTTP shapes.
+
+## The editor
+
+- **Message, in any language.** The default language from `GET /config` is always there and can't be removed. *Add
+  language* lists the other configured languages by their own names (English, தமிழ், العربية, 中文…); each added language
+  gets a tab and a *Remove* button. Inputs carry `lang` and `dir`: right to left when the language's `direction` is
+  `Rtl`, or, when the configuration doesn't say, for ar, fa, he and ur. Counters count the characters people see
+  (`Intl.Segmenter`, falling back to code points), against the configured limits. Nothing about any one country's
+  languages is built in.
+- **Pictures** (per language, ported from ZippDrive's picker): a light picture and an optional dark one (phones in dark
+  mode fall back to the light one). JPEG, PNG or WebP within `image.maxBytes`. A picture of exactly 1024 × 512 (for
+  2:1) is uploaded as it is; a larger picture of the right shape is scaled on a canvas; anything else opens a cropper
+  locked to the shape whose result is 1024 wide. Scaled and cropped pictures are JPEG, with the quality stepped down
+  (0.92 → 0.5) until they fit the size limit. Uploads go to `POST /images`; a refusal is shown as the server words it.
+  A language without its own picture uses the default language's, and the preview says so.
+- **Link**: a configured link, a full `https://` address, or nothing (the app's home screen); one link for all languages.
+- **Who gets it**: devices from `config.devices`, then one condition per dimension: multiSelect *is any of* / *is none
+  of*, choice *is*, daysAgo *within the last N days* / *more than N days ago*, language *is any of*. Options come from
+  `GET /dimensions/{key}/options` (languages from the configuration). "About N people, M devices (X opted out, Y at
+  the weekly limit)" comes from `POST /audience/count`; unfinished conditions are not counted.
+- **When**: send now, or a date and time in the configured time zone (sent as UTC), with the quiet hours and weekly cap
+  explained and a warning when the time (or now) falls in quiet hours.
+- **Festival ideas**: `GET /festivals` for this year (and next, near the year end); *Use* names the campaign, sets the
+  date and preselects the festival's states.
+- **Preview**: Android, iPhone and browser, in light or dark mode (showing the matching picture), in the language's
+  direction, with `{FirstName}` shown as the sample name and a hint listing the tokens.
+- **Before sending**: the audience estimate is on screen, *Send a test to me* sends to the editor's own devices (not
+  counted), and *Send* / *Schedule* always asks first, stating the number of people (as a warning from
+  `largeAudience` up).
+
+## The delivery report
+
+- **Funnel**: Targeted → Sent → Delivered → Opened, with counts and % of sent; "did the action" when the server reports
+  it. Under Delivered: iPhone delivery is best-effort (only counted when the phone reports it).
+- **Skipped** and **Failed**, each with its reasons and counts (opted out, no device, quiet hours, weekly cap, no text in
+  their language; provider errors for failures).
+- **Breakdowns** by language, by device, and over time by day or hour (hours in the configured time zone): tables with
+  bars drawn in the theme colours, so they read the same to screen readers and work in dark mode.
+- **People**: paged, filtered by status (sent, delivered, opened, failed, skipped), showing name or reference only,
+  never device tokens; *Download CSV* fetches `GET /campaigns/{id}/results.csv` through HttpClient (so the product's
+  sign-in applies).
+- **While sending**: "Sending n of N" with a progress bar, refreshed every 5 seconds until the campaign is done.
+
+The list shows Sent and Opened (with %) for every sent campaign and links to its report; *Use again* on sent and
+cancelled campaigns makes a new draft with the same text and pictures (`POST …/duplicate`).
+
+## Theming
+
+Everything is drawn with these CSS custom properties, each with a light default. Set them on `:root` or on any element
+around the pages, mapped from the product's own tokens (and again for its dark theme):
+
+| Variable | Default | Used for |
+|---|---|---|
+| `--hexta-push-font-family` | `inherit` | All text |
+| `--hexta-push-text` | `#1f2937` | Text |
+| `--hexta-push-text-muted` | `#6b7280` | Hints, table headings |
+| `--hexta-push-surface` | `#ffffff` | Cards, inputs, dialogs |
+| `--hexta-push-surface-muted` | `#f3f4f6` | Tabs track, notes, empty bars |
+| `--hexta-push-border` | `#e5e7eb` | Borders |
+| `--hexta-push-primary` | `#4f46e5` | Main button, links, selected states, bars |
+| `--hexta-push-primary-soft` | `#eef2ff` | Audience count, scheduled badge |
+| `--hexta-push-on-primary` | `#ffffff` | Text on the main button |
+| `--hexta-push-danger` / `-danger-soft` | `#dc2626` / `#fef2f2` | Errors, delete, cancelled |
+| `--hexta-push-success` / `-success-soft` | `#15803d` / `#f0fdf4` | Saved, sent, opened bars |
+| `--hexta-push-warning` / `-warning-soft` | `#b45309` / `#fffbeb` | Quiet hours, sending, read-only |
+| `--hexta-push-radius` / `-radius-small` | `12px` / `8px` | Cards / inputs and buttons |
+| `--hexta-push-focus-ring` | `0 0 0 3px rgba(79,70,229,.35)` | Keyboard focus |
+| `--hexta-push-shadow` | soft shadow | Cards |
+| `--hexta-push-overlay` | `rgba(15,23,42,.5)` | Behind the confirmation dialog |
+
+```css
+:root {
+  --hexta-push-font-family: var(--app-font);
+  --hexta-push-text: var(--app-text);
+  --hexta-push-surface: var(--app-surface);
+  --hexta-push-border: var(--app-border);
+  --hexta-push-primary: var(--app-primary);
+  /* … */
+}
+```
+
+The demo app (`projects/demo/src/styles.css`) maps a light and a dark theme. The push previews keep system colours on
+purpose (they show the phone, not the product), with their own light/dark toggle.
+
+## Accessibility and phones
+
+Every field has a label; tabs are WAI-ARIA tablists (arrow keys, Home, End); counts, saves, uploads and errors are
+announced through live regions; the confirmation is a native modal `<dialog>` (Esc cancels; for deletes the safe
+choice has focus); the cropper frame is labelled and moves with the arrow keys; pictures have alt text naming the
+language and mode. Below 760 px the list turns into cards and the editor into one column with the preview after the
+form.
+
+## Demo and tests
+
+```bash
+cd clients/angular
+npm ci
+npx ng serve demo                 # pretend server in the browser: projects/demo/src/app/mock-backend.ts
+npx ng test push-campaigns --watch=false
+npx ng build push-campaigns
+```
+
+## What changed from the ZippDrive originals
+
+- `notification-image-picker`: signals and `input()`/`output()` instead of decorators and `ChangeDetectorRef`;
+  limits from `GET /config` (max bytes, aspect ratio) instead of fixed constants; uploads to `POST /images` (one file →
+  `{ url }`) instead of ZippDrive's own upload with object paths and slugs; messages shown inline and announced instead
+  of the alert service; the canvas output steps the JPEG quality down until it fits instead of refusing; transparent
+  PNGs are painted on white before JPEG encoding; ngx-image-cropper 9 (standalone `ImageCropperComponent`) instead of 7
+  (`ImageCropperModule`); `onlyScaleDown` is off so small pictures still come out 1024 wide; all text is in `labels`.
+- Send page preview: a standalone component with Android, iPhone and browser mock-ups (ZippDrive has one), the light/
+  dark toggle as `aria-pressed` buttons, tokens configurable (`tokens`), and right-to-left text.
+
+## Contract notes
+
+Points docs/http-api.md leaves open, or that these pages need beyond it; the server is being extended alongside:
+
+- Lists are `{ items, total, page, pageSize }` (`GET /campaigns`, and `GET …/results?details=true&status=&page=`).
+- `GET /config` → `languages[].direction` (`Ltr` / `Rtl`, optional).
+- Content rows may carry `imageUrlDark` (sent only when set).
+- `GET …/results` is the delivery report: `{ status, progress: { done, total } | null, totals: { targeted, sent,
+  delivered, opened, failed, skipped, actions? }, skippedByReason[], failedByReason[], byLanguage[], byDevice[],
+  byDay[], byHour[] }`, with skip reasons `optedOut`, `notOptedIn`, `noDevice`, `quietHours`, `weeklyCap`,
+  `tenantCap`, `noLanguageText`. People rows are `{ name, reference, status, reason, device, language, atUtc }`.
+- `GET …/results.csv` returns the people as CSV (names and references only).
+- `POST /campaigns` and `PUT /campaigns/{id}` take `{ name, content, audience, festival }`; the send time goes only
+  through `POST …/schedule`.
+- A choice condition is `{ key, op: "eq", values: [one value] }`.
+- `POST /images` takes the file in a form field named `file`.
+- Text limits are counted in characters people see; the server should count the same way (grapheme clusters).
+- `{FirstName}` (and any configured token) is filled in by the server per person.
+- `POST …/duplicate` copies text, pictures (both modes), link and audience.
+
+## Licence
+
+MIT. Copyright (c) 2026 HextaSoft Digital Solutions.
