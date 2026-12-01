@@ -16,4 +16,10 @@ internal static partial class WebPushLog
 
     [LoggerMessage(203, LogLevel.Trace, "Web Push subscription not sent: {Reason}")]
     public static partial void SubscriptionSkipped(ILogger logger, string reason);
+
+    [LoggerMessage(204, LogLevel.Warning, "Web Push: {Host} refused the VAPID authorization for all {Count} recipients of one call; subscriptions are kept. Check the PushCampaigns:WebPush keys and subject")]
+    public static partial void AuthorizationRefusedForAll(ILogger logger, int count, string host);
+
+    [LoggerMessage(205, LogLevel.Warning, "Web Push: {Host} answered {StatusCode} saying the VAPID token is invalid; subscriptions are kept. Check the PushCampaigns:WebPush keys and subject")]
+    public static partial void JwtRejected(ILogger logger, string host, int statusCode);
 }

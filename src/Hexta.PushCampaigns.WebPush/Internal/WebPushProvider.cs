@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
+using System.Text;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
@@ -15,6 +16,11 @@ internal sealed class WebPushProvider : IPushNotificationProvider
 {
     /// <summary>Subscriptions per provider call. Each is its own HTTP request, sent <c>MaxConcurrentRequests</c> at a time.</summary>
     public const int MaxSubscriptionsPerCall = 100;
+
+    /// <summary>The all-refused guard needs at least this many answered recipients in one call.</summary>
+    public const int MinRecipientsForAuthorizationGuard = 2;
+
+    private const int MaxErrorBodyBytes = 1024;
 
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly VapidSigner _signer;
@@ -70,35 +76,104 @@ internal sealed class WebPushProvider : IPushNotificationProvider
             Topic(notification));
 
         var client = _httpClientFactory.CreateClient(WebPushProviderOptions.HttpClientName);
-        var deliveries = new PushDelivery[tokens.Count];
+        var outcomes = new SendOutcome[tokens.Count];
         if (tokens.Count == 1)
         {
-            deliveries[0] = await SendOneAsync(client, tokens[0], message, cancellationToken).ConfigureAwait(false);
-            return deliveries;
+            outcomes[0] = await SendOneAsync(client, tokens[0], message, cancellationToken).ConfigureAwait(false);
+        }
+        else
+        {
+            await Parallel.ForEachAsync(
+                Enumerable.Range(0, tokens.Count),
+                new ParallelOptions { MaxDegreeOfParallelism = _options.MaxConcurrentRequests, CancellationToken = cancellationToken },
+                async (index, token) => outcomes[index] = await SendOneAsync(client, tokens[index], message, token).ConfigureAwait(false))
+                .ConfigureAwait(false);
         }
 
-        await Parallel.ForEachAsync(
-            Enumerable.Range(0, tokens.Count),
-            new ParallelOptions { MaxDegreeOfParallelism = _options.MaxConcurrentRequests, CancellationToken = cancellationToken },
-            async (index, token) => deliveries[index] = await SendOneAsync(client, tokens[index], message, token).ConfigureAwait(false))
-            .ConfigureAwait(false);
+        return ApplyAuthorizationGuard(outcomes);
+    }
+
+    /// <summary>
+    /// A 403 for one subscription means it was made with a different VAPID key, so it is flagged for removal (ADR 0012,
+    /// decision 8). If every recipient that got an answer in this call (at least two) was refused with 401 or 403, the
+    /// problem is this server's keys, not the subscriptions: they are reported as authentication failures and kept, and
+    /// one warning is logged. A 401/403 whose answer names the JWT is an authentication failure too (one warning per call).
+    /// </summary>
+    private PushDelivery[] ApplyAuthorizationGuard(SendOutcome[] outcomes)
+    {
+        var answered = outcomes.Where(x => x.Status != 0).ToList();
+        var everyoneRefused = answered.Count >= MinRecipientsForAuthorizationGuard &&
+                              answered.TrueForAll(x => x.Status is 401 or 403);
+        if (everyoneRefused)
+        {
+            WebPushLog.AuthorizationRefusedForAll(_logger, answered.Count, answered[0].Host!);
+        }
+        else if (answered.Find(x => x.JwtRejected) is { } rejected)
+        {
+            // One warning per call, however many recipients got the same answer.
+            WebPushLog.JwtRejected(_logger, rejected.Host!, rejected.Status);
+        }
+
+        var deliveries = new PushDelivery[outcomes.Length];
+        for (var index = 0; index < outcomes.Length; index++)
+        {
+            var outcome = outcomes[index];
+            deliveries[index] = everyoneRefused && outcome.Status == 403
+                ? PushDelivery.Failure(outcome.Delivery.Recipient, WebPushErrorMapper.AuthorizationRefused(outcome.Status))
+                : outcome.Delivery;
+        }
+
         return deliveries;
     }
 
-    private async Task<PushDelivery> SendOneAsync(
+    /// <summary>
+    /// Reads at most 1 KB of a 401/403 answer and looks for "JWT" (Apple's BadJwtToken and ExpiredJwtToken, "invalid
+    /// JWT" from other services): such an answer is about this server's VAPID token, not the subscription. The text is
+    /// never logged or returned.
+    /// </summary>
+    private static async Task<bool> SaysTheJwtIsInvalidAsync(HttpResponseMessage response, CancellationToken cancellationToken)
+    {
+        var buffer = new byte[MaxErrorBodyBytes];
+        var read = 0;
+        try
+        {
+            var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+            await using (stream.ConfigureAwait(false))
+            {
+                int count;
+                while (read < buffer.Length &&
+                       (count = await stream.ReadAsync(buffer.AsMemory(read), cancellationToken).ConfigureAwait(false)) > 0)
+                {
+                    read += count;
+                }
+            }
+        }
+        catch (HttpRequestException)
+        {
+            return false;
+        }
+        catch (IOException)
+        {
+            return false;
+        }
+
+        return Encoding.UTF8.GetString(buffer, 0, read).Contains("jwt", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private async Task<SendOutcome> SendOneAsync(
         HttpClient client, string token, OutgoingMessage message, CancellationToken cancellationToken)
     {
         if (!WebPushSubscription.TryParse(token, out var subscription))
         {
             WebPushLog.SubscriptionSkipped(_logger, "invalid subscription");
-            return PushDelivery.Failure(token, WebPushErrorMapper.InvalidSubscription());
+            return new SendOutcome(PushDelivery.Failure(token, WebPushErrorMapper.InvalidSubscription()));
         }
 
         var endpoint = subscription.Endpoint;
         if (!IsAllowedHost(endpoint.IdnHost))
         {
             WebPushLog.SubscriptionSkipped(_logger, "endpoint host not allowed");
-            return PushDelivery.Failure(token, WebPushErrorMapper.EndpointNotAllowed());
+            return new SendOutcome(PushDelivery.Failure(token, WebPushErrorMapper.EndpointNotAllowed()));
         }
 
         byte[] body;
@@ -112,7 +187,7 @@ internal sealed class WebPushProvider : IPushNotificationProvider
         {
             // The p256dh key decoded to 65 bytes but is not a point on P-256.
             WebPushLog.SubscriptionSkipped(_logger, "invalid browser key");
-            return PushDelivery.Failure(token, WebPushErrorMapper.InvalidSubscription());
+            return new SendOutcome(PushDelivery.Failure(token, WebPushErrorMapper.InvalidSubscription()));
         }
 
         using var request = new HttpRequestMessage(HttpMethod.Post, endpoint) { Content = new ByteArrayContent(body) };
@@ -138,20 +213,33 @@ internal sealed class WebPushProvider : IPushNotificationProvider
                 .ConfigureAwait(false);
             var status = (int)response.StatusCode;
             WebPushLog.Response(_logger, endpoint.Host, status);
-            return response.IsSuccessStatusCode
-                ? PushDelivery.Success(token, response.Headers.Location?.OriginalString)
-                : PushDelivery.Failure(token, WebPushErrorMapper.FromStatus(status, RetryAfter(response.Headers.RetryAfter)));
+            if (response.IsSuccessStatusCode)
+            {
+                return new SendOutcome(PushDelivery.Success(token, response.Headers.Location?.OriginalString), status, endpoint.Host);
+            }
+
+            if (status is 401 or 403 &&
+                await SaysTheJwtIsInvalidAsync(response, cancellationToken).ConfigureAwait(false))
+            {
+                return new SendOutcome(
+                    PushDelivery.Failure(token, WebPushErrorMapper.AuthorizationRefused(status)), status, endpoint.Host, JwtRejected: true);
+            }
+
+            return new SendOutcome(
+                PushDelivery.Failure(token, WebPushErrorMapper.FromStatus(status, RetryAfter(response.Headers.RetryAfter))),
+                status,
+                endpoint.Host);
         }
         catch (HttpRequestException exception)
         {
             WebPushLog.TransportFailure(_logger, endpoint.Host, exception.GetType().Name);
-            return PushDelivery.Failure(token, WebPushErrorMapper.NetworkFailure());
+            return new SendOutcome(PushDelivery.Failure(token, WebPushErrorMapper.NetworkFailure()));
         }
         catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested)
         {
             // HttpClient.Timeout elapsed; the caller did not cancel.
             WebPushLog.TransportFailure(_logger, endpoint.Host, exception.GetType().Name);
-            return PushDelivery.Failure(token, WebPushErrorMapper.Timeout());
+            return new SendOutcome(PushDelivery.Failure(token, WebPushErrorMapper.Timeout()));
         }
     }
 
@@ -204,4 +292,7 @@ internal sealed class WebPushProvider : IPushNotificationProvider
         WebPushHeaders.IsValidTopic(notification.CollapseKey) ? notification.CollapseKey : _options.DefaultTopic;
 
     private sealed record OutgoingMessage(byte[] Payload, string TimeToLiveSeconds, string? Urgency, string? Topic);
+
+    /// <summary>A delivery, its HTTP status (0 when nothing answered) and the push-service host, for the guard.</summary>
+    private sealed record SendOutcome(PushDelivery Delivery, int Status = 0, string? Host = null, bool JwtRejected = false);
 }
