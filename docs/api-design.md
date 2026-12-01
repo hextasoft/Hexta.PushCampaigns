@@ -1,6 +1,7 @@
 # Public API design
 
-Status: **implemented: core in phase 2, Firebase package (end of section 6) in phase 3, 24 Nov 2026.** This is the
+Status: **implemented: core in phase 2, Firebase package (end of section 6) in phase 3, 24 Nov 2026; Web Push package
+(section 6, after Firebase) in phase 6, 1 Dec 2026 ([ADR 0012](adr/0012-web-push-provider.md)).** This is the
 complete public surface for v1. Nothing outside this document is public. Signatures match the code; XML documentation
 is summarised in comments. Differences from the phase 1 proposal are listed in section 9.
 
@@ -39,9 +40,20 @@ overloads, no public mutable fields.
 | `FirebasePushOptions` | sealed class | Credentials and FCM settings, bound from configuration |
 | `FirebasePushCampaignsBuilderExtensions` | static class | `.AddFirebase(...)` (namespace `Microsoft.Extensions.DependencyInjection`) |
 
-23 public types in the core, 2 in the Firebase package. Everything else (`PushNotificationService`, the retry runner,
-the chunk planner, validators, `FirebasePushProvider`, the Firebase client holder, mappers, log messages) is
-`internal sealed`.
+**`Hexta.PushCampaigns.WebPush`** (provider package)
+
+| Type | Kind | Why it is public |
+|---|---|---|
+| `WebPushProviderOptions` | sealed class | VAPID identity and delivery defaults, bound from configuration |
+| `WebPushUrgency` | enum | The four RFC 8030 urgencies, for the default when a notification sets no priority |
+| `WebPushSubscription` | sealed record | Builds and reads the device token (the browser's subscription JSON) |
+| `VapidKeyPair` | sealed class | Generates the VAPID key pair an application needs once |
+| `WebPushCampaignsBuilderExtensions` | static class | `.AddWebPush(...)` (namespace `Microsoft.Extensions.DependencyInjection`) |
+
+23 public types in the core, 2 in the Firebase package, 5 in the Web Push package. Everything else
+(`PushNotificationService`, the retry runner, the chunk planner, validators, `FirebasePushProvider`, the Firebase
+client holder, `WebPushProvider`, the encryptor, the VAPID signer, mappers, log messages) is `internal sealed` or
+`internal static`.
 
 Considered and left out:
 
@@ -621,6 +633,161 @@ public static class FirebasePushCampaignsBuilderExtensions
 `ValidateOnStart()`. Options validation checks exactly one credential source (none needed when an app is passed in),
 that `CredentialFile` exists, and that `CredentialJson` parses as a service-account key — without putting any of
 it in the error message.
+
+### Web Push package
+
+Browser push with the Web Push protocol (RFC 8030), message encryption (RFC 8291) and VAPID (RFC 8292), built on the
+base class library with no third-party package. Decisions in [ADR 0012](adr/0012-web-push-provider.md).
+
+```csharp
+namespace Hexta.PushCampaigns.WebPush;
+
+/// <summary>VAPID identity and delivery defaults. Subject and both keys are required and checked at start-up.</summary>
+public sealed class WebPushProviderOptions
+{
+    /// <summary>"PushCampaigns:WebPush".</summary>
+    public const string SectionName = "PushCampaigns:WebPush";
+
+    /// <summary>The IHttpClientFactory client name, "Hexta.PushCampaigns.WebPush", for adding handlers or a proxy.</summary>
+    public const string HttpClientName = "Hexta.PushCampaigns.WebPush";
+
+    /// <summary>28 days: the longest DefaultTimeToLive.</summary>
+    public static readonly TimeSpan MaxTimeToLive;
+
+    /// <summary>fcm.googleapis.com, push.services.mozilla.com, notify.windows.com, push.apple.com.</summary>
+    public static IReadOnlyList<string> KnownPushServiceHosts { get; }
+
+    /// <summary>"mailto:…" or "https://…": how push services contact the sender. Required.</summary>
+    public string? Subject { get; set; }
+
+    /// <summary>VAPID public key, 65-byte uncompressed P-256 point, URL-safe base64. Browsers subscribe with it.</summary>
+    public string? PublicKey { get; set; }
+
+    /// <summary>VAPID private key, 32 bytes, URL-safe base64. A secret: from a secret store, never a committed file.</summary>
+    public string? PrivateKey { get; set; }
+
+    /// <summary>TTL when the notification sets none. 0–28 days, default 28 days.</summary>
+    public TimeSpan DefaultTimeToLive { get; set; }
+
+    /// <summary>Urgency when the notification sets no Priority. Null = no header (normal).</summary>
+    public WebPushUrgency? DefaultUrgency { get; set; }
+
+    /// <summary>Topic header when CollapseKey is not a valid topic. 1–32 of [A-Za-z0-9-_]. Null = none.</summary>
+    public string? DefaultTopic { get; set; }
+
+    /// <summary>Push-service hosts allowed as endpoints. Empty = KnownPushServiceHosts.</summary>
+    public IList<string> AllowedEndpointHosts { get; }
+
+    /// <summary>HTTP requests at once within one provider call. 1–64, default 10.</summary>
+    public int MaxConcurrentRequests { get; set; } = 10;
+}
+
+/// <summary>RFC 8030 urgency.</summary>
+public enum WebPushUrgency { VeryLow = 0, Low = 1, Normal = 2, High = 3 }
+
+/// <summary>A browser subscription. Its token is the browser's JSON; ToString() prints nothing secret.</summary>
+public sealed record WebPushSubscription
+{
+    public WebPushSubscription(Uri endpoint, string p256dh, string auth);
+
+    public Uri Endpoint { get; }
+    public string P256dh { get; }
+    public string Auth { get; }
+
+    /// <summary>{"endpoint":"…","keys":{"p256dh":"…","auth":"…"}} — what JSON.stringify(subscription) gives.</summary>
+    public string ToToken();
+
+    /// <summary>Reads a token: https endpoint, 65-byte p256dh, 16-byte auth. Other members are ignored.</summary>
+    public static bool TryParse(string? token, out WebPushSubscription? subscription);
+
+    /// <exception cref="FormatException">Not a valid subscription (the message never contains the token).</exception>
+    public static WebPushSubscription Parse(string token);
+}
+
+/// <summary>A VAPID key pair in URL-safe base64. ToString() prints the public key only.</summary>
+public sealed class VapidKeyPair
+{
+    public string PublicKey { get; }
+    public string PrivateKey { get; }
+    public static VapidKeyPair Generate();
+}
+```
+
+```csharp
+namespace Microsoft.Extensions.DependencyInjection;
+
+public static class WebPushCampaignsBuilderExtensions
+{
+    /// <summary>Uses Web Push, with options bound from a configuration section.</summary>
+    public static PushCampaignsBuilder AddWebPush(this PushCampaignsBuilder builder, IConfiguration configuration);
+
+    /// <summary>Uses Web Push, with options set in code.</summary>
+    public static PushCampaignsBuilder AddWebPush(this PushCampaignsBuilder builder, Action<WebPushProviderOptions> configure);
+}
+```
+
+`AddWebPush` registers the provider (`AddProvider<WebPushProvider>()`, name `"WebPush"`, capabilities `Devices` and
+`DeviceLists`, 100 subscriptions per call), the limits validator, the VAPID signer (singleton, owns the key), the
+named `HttpClient` (with the factory's URL logging removed: endpoints identify browsers) and
+`WebPushProviderOptions` with `ValidateOnStart()`. Options validation checks the subject, that both keys have the
+right size and belong together, and the ranges above, naming the setting but never its value.
+
+Why the target is a token string and not a new target type: the core's targets and results already carry one string
+per device, and `PushDelivery.Recipient` gives it back unchanged, so the caller can delete exactly the subscription
+that expired. A new `PushTarget` subtype would change the core's public API for no gain (ADR 0012, decision 2).
+
+Usage:
+
+```csharp
+builder.Services.AddPushCampaigns(builder.Configuration.GetSection(PushCampaignsOptions.SectionName))
+    .AddWebPush(builder.Configuration.GetSection(WebPushProviderOptions.SectionName));
+
+// The application stored endpoint, p256dh and auth when the browser subscribed.
+var token = new WebPushSubscription(new Uri(row.Endpoint), row.P256dh, row.Auth).ToToken();
+
+var result = await push.SendAsync(
+    PushNotification.ToDevice(token, title: "Fresh mangoes in today", body: "Alphonso, ₹450 a dozen") with
+    {
+        Link = new Uri("https://shop.example.com/offers/mangoes"),
+        CollapseKey = "offers",
+        Web = new WebPushOptions { Icon = new Uri("https://shop.example.com/icon-192.png") },
+    },
+    cancellationToken);
+
+if (result.Deliveries is [{ ShouldRemoveToken: true }])
+{
+    await subscriptions.DeleteAsync(row.Id, cancellationToken); // 404 or 410: the browser unsubscribed
+}
+```
+
+Configuration (`appsettings.json` holds no private key):
+
+```json
+{
+  "PushCampaigns": {
+    "WebPush": {
+      "Subject": "mailto:support@example.com",
+      "PublicKey": "<the public key from VapidKeyPair.Generate()>",
+      "DefaultUrgency": "Normal"
+    }
+  }
+}
+```
+
+```bash
+PushCampaigns__WebPush__PrivateKey=<the private key, injected by the secret store>
+```
+
+Keys: generate one pair per environment (`VapidKeyPair.Generate()`, or `dotnet run -- generate-keys` in the Web Push
+sample) and keep it. The private key belongs in a secret store or environment variable, never in a committed
+`appsettings` file; the public key is also given to the web app for subscribing. Subscriptions are tied to the public
+key, so changing the keys makes every existing subscription stop working and browsers must subscribe again (README,
+"Web Push keys").
+
+Decided with ADR 0012 (1 Dec 2026): the push-service allow-list is on by default, the Angular-shaped payload is the only
+shape, `MaxConcurrentRequests` stays 10, a 429 without Retry-After waits 60 seconds, and a 403 flags the subscription
+for removal except when every recipient of a provider call (2 or more) is refused or the answer names the JWT, which
+keeps the subscriptions and reports `AuthenticationFailed`.
 
 ## 7. Configuration three ways
 

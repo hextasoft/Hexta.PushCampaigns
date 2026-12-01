@@ -3,10 +3,10 @@
 Status: **designed in phase 1; core built in phase 2, the Firebase provider in phase 3 and the resilience review in
 phase 4 (24 Nov 2026, [ADR 0010](adr/0010-resilience-review.md)); the campaigns engine
 (`Hexta.PushCampaigns.Campaigns`, in-memory store) in phase 5 (1 Dec 2026, [campaigns-design.md](campaigns-design.md),
-[ADR 0011](adr/0011-campaign-engine-in-the-package.md)); the Entity Framework Core store, the endpoints, the SkiaSharp
-picture processor and the campaigns sample host in phase 7 (1 Dec 2026, [ADR 0014](adr/0014-phase-7-storage-endpoints-and-campaign-rules.md),
-[http-api.md](http-api.md)).** Next: the Web Push provider (phase 6 branch), the Angular and Flutter clients (phase 8),
-the HextaBook adapter (phase 9), and a live dry-run test against a real Firebase project once a test project exists.
+[ADR 0011](adr/0011-campaign-engine-in-the-package.md)); the Web Push provider in phase 6 (1 Dec 2026,
+[ADR 0012](adr/0012-web-push-provider.md)); the Entity Framework Core store, the endpoints, the SkiaSharp picture
+processor and the campaigns sample host in phase 7 (1 Dec 2026, [ADR 0014](adr/0014-phase-7-storage-endpoints-and-campaign-rules.md),
+[http-api.md](http-api.md)).** Next: the Angular and Flutter clients (phase 8), the HextaBook adapter (phase 9).
 The public API is specified in [api-design.md](api-design.md); decisions are recorded in [adr/](adr/).
 
 ## 1. What the library is
@@ -30,6 +30,7 @@ the application supplying its recipients through one adapter (`IPushAudienceSour
 | `Hexta.PushCampaigns.EntityFrameworkCore` | The store in the application's own database: `ApplyPushCampaigns()` on its DbContext (schema and prefix from `Storage`), conditional updates for status and leases; the application adds migrations | Campaigns, `Microsoft.EntityFrameworkCore.Relational` 8.0.x / 10.0.x / 11.0.x by framework |
 | `Hexta.PushCampaigns.AspNetCore` | Minimal-API endpoints of [http-api.md](http-api.md), caller resolver, picture upload with header checks, local-folder and in-memory picture stores, receipt rate limit, background dispatcher service | Campaigns, ASP.NET Core shared framework |
 | `Hexta.PushCampaigns.Images.SkiaSharp` | Optional picture processor: EXIF orientation, 1024 × 512 fill and crop, JPEG within 1 MB | Campaigns, `SkiaSharp` 4.153.1 (MIT; Linux containers add `SkiaSharp.NativeAssets.Linux.NoDependencies`) |
+| `Hexta.PushCampaigns.WebPush` | The Web Push (browser) provider: VAPID (RFC 8292), message encryption (RFC 8291), delivery (RFC 8030), subscription tokens, payload and size validation, error mapping. Cryptography from the base class library only ([ADR 0012](adr/0012-web-push-provider.md)) | `Hexta.PushCampaigns`, `Microsoft.Extensions.Http` |
 
 No `Hexta.PushCampaigns.Abstractions` package in v1 ([ADR 0002](adr/0002-package-split.md)). The contracts a provider
 author needs (`IPushNotificationProvider`, the model, `PushError`) live in the core package, which is small and
@@ -44,6 +45,9 @@ types move with their namespaces unchanged and the core type-forwards them, so n
    ▼
  Hexta.PushCampaigns.Firebase ──────────► FirebaseAdmin 3.7.1 ──► Google.Apis.Auth, Google.Api.Gax.Rest
    │  references                                                   (Apache-2.0, Google)
+   │
+ Hexta.PushCampaigns.WebPush ───────────► Microsoft.Extensions.Http (IHttpClientFactory)
+   │  references                           (cryptography: System.Security.Cryptography only)
    ▼
  Hexta.PushCampaigns ───────────────────► Microsoft.Extensions.DependencyInjection.Abstractions
                                           Microsoft.Extensions.Logging.Abstractions
@@ -59,7 +63,9 @@ Rules the build enforces by structure:
 - The Firebase package's public API may expose Firebase or Google types only where they are the natural input
   (a `GoogleCredential`, an existing `FirebaseApp`), never in results.
 - No Polly, no `Microsoft.Extensions.Resilience`, no `Microsoft.Extensions.Http`, no JSON library
-  ([ADR 0004](adr/0004-resilience.md)).
+  ([ADR 0004](adr/0004-resilience.md)) in the core. The Web Push package takes `Microsoft.Extensions.Http` for its
+  pooled `HttpClient` and uses `System.Text.Json` (part of the framework) for its payload and VAPID token; it adds no
+  retry handler, because the core retries ([ADR 0012](adr/0012-web-push-provider.md)).
 
 Microsoft.Extensions versions follow the target framework: 8.0.x for net8.0, 10.0.x for net10.0, 11.0.x for net11.0
 (conditional groups in `Directory.Packages.props`). The 11.0 packages no longer contain a net8.0 build, and a
@@ -67,7 +73,7 @@ net8.0 consumer should not be pushed onto 11.x packages by a library.
 
 ### Target frameworks
 
-`net8.0;net10.0;net11.0` for both packages and their tests ([ADR 0001](adr/0001-target-frameworks.md)). All
+`net8.0;net10.0;net11.0` for every package and its tests ([ADR 0001](adr/0001-target-frameworks.md)). All
 dependencies resolve for all three: `FirebaseAdmin` 3.7.1 ships `lib/net6.0` (plus `netstandard2.0`, `net462`), which
 each of the three uses; the Microsoft.Extensions packages ship per-framework builds. Verified by restoring and
 building all three on 24 Nov 2026 with SDK 11.0.100 and zero warnings.
@@ -115,6 +121,9 @@ can take many devices in one call.
 | `IPushNotificationValidator` implementations | Singleton (`TryAddEnumerable`) | Pure functions of the notification |
 | `IOptions<PushCampaignsOptions>`, `IOptions<FirebasePushOptions>` | Options pattern | Read once; `ValidateOnStart` |
 | `TimeProvider` | `TryAddSingleton(TimeProvider.System)` | Tests replace it to run retries without real waits |
+| `WebPushProvider` (internal) | Singleton | Builds the payload once per notification, encrypts per subscription; gets an `HttpClient` from the factory per call |
+| `VapidSigner` (internal) | Singleton, `IDisposable` | Owns the imported VAPID private key and a small per-origin token cache (at most 64 origins); the container disposes it |
+| Named `HttpClient` `Hexta.PushCampaigns.WebPush` | `IHttpClientFactory` | Pooled handlers, DNS refresh; applications can add handlers or a proxy |
 
 Ownership rules:
 
@@ -229,6 +238,43 @@ collapse key at most 64 bytes (APNs), and an estimate of the payload (UTF-8 byte
 link) of at most 4,096 bytes, or 2,048 for topic and condition sends. Firebase stays the final judge: anything it
 still refuses comes back as `ProviderRejected`.
 
+### Web Push (phase 6)
+
+Device tokens are browser subscriptions in the browser's own JSON form,
+`{"endpoint":"https://…","keys":{"p256dh":"…","auth":"…"}}` (`WebPushSubscription` builds and reads them). Each
+subscription is one encrypted POST to its endpoint; a list is sent `MaxConcurrentRequests` (default 10) at a time,
+in calls of at most 100 subscriptions. Topics and conditions are `NotSupported`.
+
+| `PushNotification` | Web Push |
+|---|---|
+| `Title`, `Body`, `ImageUrl` | `notification.title/body/image` in the JSON payload; none of them → data-only `{"data":{…}}` |
+| `Data` | `notification.data` (or top-level `data` when data-only) |
+| `Link` (https; http only on loopback) | `data.link` and `data.onActionClick.default` = `navigateLastFocusedOrOpen` to the link (Angular's service worker opens it on tap) |
+| `CollapseKey` | `notification.tag`; also the `Topic` header when it is 1–32 URL-safe base64 characters |
+| `Priority` | `Urgency: high` / `normal`; unset → `DefaultUrgency` or no header |
+| `TimeToLive` | `TTL` header in seconds; unset → `DefaultTimeToLive` (28 days) |
+| `WebPushOptions` | `notification.icon/badge/requireInteraction` |
+| `Sound`, `AndroidPushOptions`, `ApplePushOptions` | ignored (browsers have no equivalent) |
+
+Checked before sending (`WebPushLimitsValidator`): the payload JSON, built exactly as it will be sent, is at most
+3,993 bytes (4,096 encrypted, the size every push service must accept); `Link` is a web address; the data key
+`onActionClick` is reserved. Per subscription, before any request: the token parses, the endpoint is https on an
+allowed push-service host (Google, Mozilla, Microsoft, Apple by default; `AllowedEndpointHosts` replaces the list),
+and the browser key is a point on P-256 — otherwise that recipient fails as `InvalidToken`.
+
+| Push service answer | Category | Notes |
+|---|---|---|
+| 2xx | success | `MessageId` = `Location` header |
+| 404 / 410 | `TokenNotRegistered` | Expired or unsubscribed: delete it |
+| 413 | `ProviderRejected` (`PayloadTooLarge`) | Subscription kept |
+| 429 | `RateLimited` | `RetryAfter` from the header (seconds or date); none → 60 s, as for Firebase |
+| 5xx | `ProviderUnavailable` | `RetryAfter` from the header; not retried by the HTTP client, so the core retries |
+| 400 / other 4xx | `ProviderRejected` | Subscription kept |
+| 401 | `AuthenticationFailed` | Our VAPID authorization refused; subscription kept |
+| 403 | `TokenNotRegistered` | Subscription made with a different VAPID key: delete it (like Firebase `SenderIdMismatch`) — **unless** every recipient that answered in the call (at least 2) got 401/403, or the answer names the JWT: then `AuthenticationFailed`, kept, one warning ([ADR 0012](adr/0012-web-push-provider.md), decision 8) |
+| `HttpRequestException` | `NetworkFailure` | Retried by the core |
+| `HttpClient.Timeout` | `Timeout` | Not retried by default |
+
 
 Error messages in results are fixed, safe strings chosen by the library (for example "The device token is no longer
 registered."). They never contain tokens, credentials, payload content or raw exception text. The provider's own
@@ -287,7 +333,11 @@ dependency to every consumer.
 ## 10. Logging and observability
 
 - `Microsoft.Extensions.Logging` with source-generated `[LoggerMessage]` methods (no boxing, no string formatting when
-  the level is off). Category names: `Hexta.PushCampaigns` and `Hexta.PushCampaigns.Firebase`.
+  the level is off). Category names: `Hexta.PushCampaigns`, `Hexta.PushCampaigns.Firebase` and
+  `Hexta.PushCampaigns.WebPush`. The Web Push provider logs per request only at `Trace` (push-service host and status
+  code, never the endpoint path, which identifies a browser), and removes `IHttpClientFactory`'s default request
+  logging from its client, because that logs full URLs. One `Warning` per provider call when the push service refuses
+  this server's VAPID authorization (host and count or status only).
 - What is logged: provider name, operation (`device`, `devices`, `topic`, `condition`, `batch`), counts (recipients,
   succeeded, failed by category), retry attempts and waits, duration, Firebase app creation and deletion.
 - Levels: `Debug` per send summary; `Information` per batch summary; `Warning` when some recipients failed or retries
@@ -314,6 +364,11 @@ dependency to every consumer.
 - Credential JSON is parsed once into a `GoogleCredential` and the string is not kept by the library; options classes
   override nothing that would print it, and validation messages never include it.
 - Inputs are capped (token count, payload size) before any allocation proportional to them.
+- The Web Push private key is read from options (a secret store or environment variable), imported once into an
+  `ECDsa` owned by a singleton, and its decoded bytes are zeroed; validation messages and `VapidKeyPair.ToString()` never
+  include it. Subscription endpoints are untrusted browser input: only https endpoints on allowed push-service hosts
+  are called; the push service's answer is never logged or put in results (only the first 1 KB of a 401/403 answer is
+  read, to see whether it names the JWT).
 - No deserialisation of external data. Data payload values are strings; the library never serialises arbitrary
   objects.
 - Results carry safe messages only; raw SDK exceptions are not exposed in results.
@@ -332,6 +387,13 @@ dependency to every consumer.
   `HEXTA_PUSH_FIREBASE_CREDENTIAL_FILE` (and optionally `HEXTA_PUSH_FIREBASE_TEST_TOKEN`), and always use
   `DryRun = true` (FCM validates but delivers nothing). Without the variables they are reported as skipped.
 - Campaigns (phases 5 and 7): the engine wired by hand over the in-memory store with a hand-moved clock and a recording  delivery service. Storage: one set of store contract tests runs against the in-memory store and the Entity Framework  Core store on SQLite in memory (products use PostgreSQL; the store uses only portable LINQ, conditional  `ExecuteUpdate` and UTC `DateTime` columns), plus the whole engine on SQLite through dependency injection.  Endpoints: an ASP.NET Core TestServer application with header-based test sign-in, every route of http-api.md,  and pictures made with SkiaSharp. All test projects run on net8.0, net10.0 and net11.0.
+- Web Push (phase 6): the encryptor reproduces the RFC 8291 Appendix A test vector byte for byte; a separate test
+  decryptor (HMAC-based, written apart from the library's HKDF code) reads that vector and every message the provider
+  sends, so payloads are checked end to end. VAPID tokens are checked for shape, claims, caching and an ES256 signature
+  that verifies with the public key. HTTP behaviour (headers, concurrency, order, error mapping, Retry-After, network
+  failure, timeout, cancellation, endpoint allow-list, the 403 rule and its all-refused and JWT guards, the 60 s default
+  for 429, logs) runs through the real service and provider with a fake
+  `HttpMessageHandler` as the named client's primary handler. No test calls a real push service.
 
 ## 13. Decisions taken after phase 1 (24 Nov 2026)
 
@@ -369,6 +431,18 @@ Answered in phase 4, the resilience review ([ADR 0010](adr/0010-resilience-revie
 | 16 | Payload size check | **Stays an estimate** (UTF-8 bytes of the content). FCM stays the final judge; a refusal comes back as `ProviderRejected` and the token is kept |
 | 17 | Live test against Firebase | **Waits for a test Firebase project** from the maintainer; dry run only, and only when its environment variables are set |
 
+Decided in phase 6, the Web Push provider ([ADR 0012](adr/0012-web-push-provider.md), accepted 1 Dec 2026 by Velkumar):
+
+| # | Question | Decision |
+|---|---|---|
+| 18 | `WebPush` package or our own code | **Our own, on the base class library**: the package is MPL-2.0, depends on a deprecated BouncyCastle build and had one release in almost five years; the BCL has every primitive, and the RFC 8291 test vector pins the result |
+| 19 | How a browser subscription becomes a target | **A device token holding the subscription JSON**; no core change. `WebPushSubscription` converts to and from it |
+| 20 | Which endpoints to call | **Known push services only, on by default** (Google, Mozilla, Microsoft, Apple), replaceable in options, so browser-supplied URLs can't aim the server at internal addresses |
+| 21 | Payload shape | **Angular service worker shape** (`{"notification":{…}}`, tap via `data.onActionClick`), readable by any service worker; the only shape (no flat or configurable format) |
+| 22 | Web Push 403 | **Not registered** (subscription removed), like FCM `SenderIdMismatch`; kept as `AuthenticationFailed` with one warning when every recipient of a call (2 or more) is refused with 401/403 or the answer names the JWT, so wrong server keys can't wipe the subscriptions |
+| 23 | Web Push 429 without Retry-After | **60 seconds**, as for Firebase |
+| 24 | Web Push concurrency | **10** requests at once per provider call (20 in flight with the core defaults) |
+
 ## 14. Sources (checked 24 Nov 2026)
 
 - FirebaseAdmin package versions and contents: https://api.nuget.org/v3-flatcontainer/firebaseadmin/index.json and
@@ -392,3 +466,12 @@ Answered in phase 4, the resilience review ([ADR 0010](adr/0010-resilience-revie
 - Google API client default retry predicates (503 only; all exceptions except cancellation):
   https://github.com/googleapis/google-api-dotnet-client/blob/main/Src/Support/Google.Apis.Core/Http/BackOffHandler.cs
 - .NET support dates: https://dotnet.microsoft.com/en-us/platform/support/policy/dotnet-core
+
+Web Push (checked 1 Dec 2026):
+
+- RFC 8030 (Generic Event Delivery Using HTTP Push), RFC 8291 (Message Encryption for Web Push, Appendix A test
+  vector), RFC 8292 (VAPID), RFC 8188 (aes128gcm content coding): https://www.rfc-editor.org/
+- `WebPush` package: https://api.nuget.org/v3/registration5-gz-semver2/webpush/index.json (1.0.13, 28 Apr 2026;
+  previous 1.0.12, Jul 2021; depends on `Portable.BouncyCastle` 1.9.0) and
+  https://github.com/web-push-libs/web-push-csharp (MPL-2.0)
+- Angular service worker push payload (`notification`, `data.onActionClick`): https://angular.dev/ecosystem/service-workers/push-notifications
