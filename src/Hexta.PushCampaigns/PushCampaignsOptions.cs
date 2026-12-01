@@ -23,6 +23,13 @@ public sealed class PushCampaignsOptions
 
     /// <summary>Retry settings for temporary failures.</summary>
     public PushRetryOptions Retry { get; set; } = new();
+
+    /// <summary>
+    /// The provider (by <see cref="IPushNotificationProvider.Name"/>, ignoring case) that sends to topics, conditions and
+    /// devices that name no provider. Required when more than one provider is registered; optional with one, where it
+    /// must name that provider. Null by default (ADR 0014).
+    /// </summary>
+    public string? DefaultProvider { get; set; }
 }
 
 /// <summary>Retry settings for temporary failures (rate limiting, provider unavailable, network).</summary>
