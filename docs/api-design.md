@@ -856,7 +856,7 @@ builder.Services.AddPushCampaigns(configuration.GetSection("PushCampaigns"))
     .AddFirebase(configuration.GetSection("PushCampaigns:Firebase"))
     .AddCampaigns(configuration.GetSection("PushCampaigns:Campaigns"))   // or .AddCampaigns(o => ...)
     .AddAudienceSource<MyAudienceSource>()                               // the product's adapter
-    .AddInMemoryCampaignStore();                                         // tests and samples; EF Core store in phase 7
+    .AddInMemoryCampaignStore();                                         // tests and samples; .AddEntityFrameworkStore<TContext>() (§11)
 ```
 
 `AddCampaigns` binds `CampaignOptions`, validates them at start-up (`ValidateOnStart`) and registers the services
@@ -967,21 +967,87 @@ whose facts match every condition:
 
 1. `OffersEnabled == false` → skipped `OptedOut`. Opt-out always wins.
 2. The sender has `RequireOptIn` and `OffersEnabled != true` → skipped `NotOptedIn`.
-3. Devices in the sender's scope, of the kinds the sender reaches (narrowed by a `Device` condition), and in a
-   language a `Language` condition allows. None → skipped `NoDevice`.
-4. `WeeklyCap` or more campaign pushes sent to this recipient id in the last 7 days, all senders → `WeeklyCap`.
+3. Devices in the sender's scope, of the kinds the sender reaches (narrowed by the campaign's devices and a `Device`
+   condition) → none: skipped `NoDevice`; some, but none in a language a `Language` condition allows: `NoLanguage`.
+4. `WeeklyCap` or more campaign pushes sent to this recipient id in the last 7 days **by senders of the same kind**
+   (phase 7: platform users and tenant customers never share a count) → `WeeklyCap`.
 5. Tenant senders with `WeeklyCapPerTenant`: that many from the same tenant in 7 days → `TenantCap`.
 
 Only `Sent` results count towards caps; test sends are never recorded. Language per device: the person's
-preference, then the language the adapter gives, then the device's language ("ta-IN" matches "ta"), then
-`DefaultLanguage`; text missing in that language falls back to the default language's text. Recipient ids are
-compared as given, so the weekly cap counts one person across senders only when the product uses the same id for
-them everywhere.
+preference, then the language the adapter gives, then the device's language, each matched as a BCP 47 tag and then
+its shorter forms ("ta-IN" → "ta", "zh-Hans-CN" → "zh-Hans"), then `DefaultLanguage`; text missing in that language
+falls back to the default language's text. Time zone for quiet hours: the preference's, the adapter's
+(`PushRecipient.TimeZone`), a device's, then `TimeZone`; people inside their quiet hours are held until their window
+ends (phase 7).
 
 ### What a campaign push carries
 
-One notification per language per chunk of `SendChunkSize` device tokens, through `IPushNotificationService`:
-title, body, `ImageUrl`, `Android.ChannelId` = `Channel.AndroidChannelId`, `Apple.MutableContent` when there is a
-picture, and `Data` keys from `CampaignDataKeys`: `campaignId` always, `path` for a link inside the app (`/plan`),
-`test` = `"1"` on test sends (apps should not report opens for them). An https link goes in `Link`. Deliveries that
-come back `TokenNotRegistered` remove the device.
+Phase 7 ([ADR 0014](adr/0014-phase-7-storage-endpoints-and-campaign-rules.md)): one notification per recipient, per
+device kind and language, sent with `SendBatchAsync` in batches of at most the core's `MaxNotificationsPerBatch`, in
+chunks of `SendChunkSize` recipients. Android: data only, `Priority = High`, `CollapseKey` = campaign id. iPhone:
+title, body, `ImageUrl`, `Apple.MutableContent = true` on every push. Browser: title, body, `ImageUrl`. `Data`
+(`CampaignDataKeys`): `campaignId`, `title`, `body` (personalised), `image` and `imageDark` (when there is a picture),
+`link` (a configured key or an https address; `PushNotification.Link` is never set), `channel`, `openToken`; `test` =
+`"1"` on test sends, which carry no `openToken`. A token reported not registered marks the device inactive; lasting
+errors add to its failure count, passing ones don't; a success resets it.
+
+## 11. Storage, endpoints and pictures (phase 7, 1 Dec 2026)
+
+Decision record: [ADR 0014](adr/0014-phase-7-storage-endpoints-and-campaign-rules.md). HTTP contract:
+[http-api.md](http-api.md).
+
+### Engine additions (`Hexta.PushCampaigns.Campaigns`)
+
+- Model: `PushCampaign.Devices`, `Festival`, `LockedUntil`, `LeaseId`, `CreatedBy`, `ScheduledBy`, `Targeted`,
+  `ArchivedTotals`; `CampaignDraft(Name, Contents, Audience, Devices, Festival)`; `CampaignContent` gains `ImageKey`,
+  `DarkImageKey`, `DarkImageUrl`; `AudienceCondition.Exclude` (MultiSelect "not in"); `PushRecipient.TimeZone`,
+  `PushDevice.Failures` and `TimeZone`, `PushPreference.TimeZone`; `CampaignRecipientResult.Language`, `DeviceKinds`,
+  `FailureCategory`; `SkipReason.NoLanguage`; `CampaignEventKind.Delivered`; `CampaignTotals`, `CampaignPage`,
+  `CampaignResultPage`, `CampaignBreakdown`, `CampaignReport` (by language, device, day, hour);
+  `CampaignSummary.Delivered`, `FailedBy`, `Targeted`; `AudienceEstimate.SkippedOptedOut`, `SkippedCap`;
+  `PushAudienceHint`; `CampaignValidationException.Kind` (`CampaignProblemKind`: Invalid, NotFound, Conflict,
+  Forbidden).
+- Options: `Endpoints` (`OpenTokenKey` required, `OpenTokenDays`, `DevicePolicy`, `ReceiptsPerMinute`), `Dispatcher`
+  (`IntervalSeconds`, `LeaseSeconds`), `Personalisation` (`Token`, `Fact`, `Fallback`, `Fallbacks` per language),
+  `ConfirmAudienceAbove`, `LanguageOptions.Direction` and `GetDirection()`, `ImageOptions` (`EnforceAspectRatio`,
+  `MinWidth`, `MaxWidth`, `MaxHeight`, `TargetWidth`, `TargetHeight`, `JpegQuality`, `MinJpegQuality`,
+  `MaxUploadBytes`); `Retention.ResultsDays` default 90.
+- `IPushAudienceSource`: default methods `GetRecipientsAsync(sender, hint, ct)` and `GetDisplayNamesAsync`.
+- `IPushCampaignStore`: `DeleteCampaignAsync`, paged `ListCampaignsAsync`, `TryLeaseAsync`, `RenewLeaseAsync`,
+  `CompleteSendAsync`, `ReleaseLeaseAsync`, `TryDeferAsync`, `SetTargetedAsync`, `ArchiveResultsAsync`,
+  `RecordDeviceOutcomesAsync`, `CountSentSinceAsync(kind, …)`, `GetResultPageAsync`, `GetTotalsAsync`.
+- `IPushCampaignService`: `EstimateAsync(…, devices)`, `CreateDraftAsync(sender, draft)`, `UpdateAsync`,
+  `DuplicateAsync`, `DeleteAsync`, `ListPageAsync`, `TestSendAsync(sender, id, recipientIds)`, `GetReportAsync`,
+  `GetResultPageAsync`, `GetOptionsAsync`. `IPushCampaignDispatcher.ArchiveOldResultsAsync`.
+  `IPushCampaignEvents.ReportOpenedByTokenAsync`, `ReportDeliveredByTokenAsync`.
+  `IPushAudienceRegistry.RegisterDeviceAsync(…, timeZone, …)`.
+- Pictures: `IPushImageStore` (`SaveAsync(PushImageUpload)` → key, `GetUrlAsync(key)` → https address),
+  `IPushImageProcessor` (`ProcessAsync(PushImageFile, ImageOptions)`), `PushImageKeys.IsValid`.
+
+### `Hexta.PushCampaigns.EntityFrameworkCore`
+
+```csharp
+protected override void OnModelCreating(ModelBuilder modelBuilder) =>
+    modelBuilder.ApplyPushCampaigns(new StorageOptions { Schema = "push", TablePrefix = "Push" });   // or (CampaignOptions)
+
+services.AddPushCampaigns().AddCampaigns(...).AddEntityFrameworkStore<AppDbContext>();
+```
+
+Tables `{prefix}Campaigns`, `{prefix}Results`, `{prefix}Events`, `{prefix}Devices`, `{prefix}Preferences`, with the
+indexes the engine needs (weekly cap: results by sender kind, recipient and time; due campaigns: status and time;
+devices: unique token hash per scope). The application adds a migration in its own project
+(`dotnet ef migrations add PushCampaigns`). Constants: `RecipientIdMaxLength` 200, `TenantIdMaxLength` 100,
+`TokenMaxLength` 4,000.
+
+### `Hexta.PushCampaigns.AspNetCore`
+
+- `IPushCallerResolver`: `GetSenderAsync(context, requested, ct)` and `GetAudienceMemberAsync(context, ct)`;
+  `PushAudienceMember(Scope, RecipientId)`.
+- Builder: `AddCampaignEndpoints<TResolver>()`, `AddCampaignDispatcherService()`, `AddImageStore<TStore>()`,
+  `AddLocalFolderImageStore(folder, publicBaseUrl)`, `AddInMemoryImageStore(baseUrl)`.
+- `app.MapPushCampaigns(prefix = "/api/push", PushSenderKind? sender = null)` returns the route group.
+- `InMemoryPushImageStore`, `LocalFolderPushImageStore` (keys `campaigns/yyyy/MM/{guid}.ext`, https only).
+
+### `Hexta.PushCampaigns.Images.SkiaSharp`
+
+`builder.AddSkiaSharpImageProcessor()` registers `SkiaSharpPushImageProcessor`.

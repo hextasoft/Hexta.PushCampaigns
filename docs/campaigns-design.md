@@ -1,6 +1,6 @@
 # Campaigns: design
 
-Status: **design, 1 Dec 2026.** The delivery layer (phases 1–4) is built. This document specifies the campaign layer
+Status: **design 1 Dec 2026; engine built in phase 5, storage and endpoints in phase 7 ([ADR 0014](adr/0014-phase-7-storage-endpoints-and-campaign-rules.md)).** This document specifies the campaign layer
 on top of it: who sends what to whom and when. Decision record: [ADR 0011](adr/0011-campaign-engine-in-the-package.md).
 
 ## 1. Goal
@@ -26,8 +26,9 @@ A product may turn either off in configuration.
 | `Hexta.PushCampaigns.Firebase` | (exists) FCM provider | core, FirebaseAdmin |
 | `Hexta.PushCampaigns.WebPush` | **new**: browser push (VAPID, RFC 8030/8291) provider | core, `WebPush` (MIT) or a small built-in encryptor (decided in phase 6) |
 | `Hexta.PushCampaigns.Campaigns` | **new**: campaign engine — campaigns, content per language, audience rules, scheduling, quiet hours, weekly cap, per-person opt-out, test send, results, open tracking, festival calendar | core |
-| `Hexta.PushCampaigns.EntityFrameworkCore` | **new**: storage for the engine in the product's own database (its own tables, configurable schema and table prefix, migrations shipped in the package) | Campaigns, EF Core |
-| `Hexta.PushCampaigns.AspNetCore` | **new**: minimal-API endpoints (admin and tenant campaign pages, audience count, test send, open report, device and preference registration) with authorization policy names from configuration | Campaigns, ASP.NET Core |
+| `Hexta.PushCampaigns.EntityFrameworkCore` | storage for the engine in the product's own database: its tables added to the product's DbContext (configurable schema and table prefix); the product adds migrations in its own project, as EF Core requires | Campaigns, EF Core |
+| `Hexta.PushCampaigns.AspNetCore` | minimal-API endpoints (admin and tenant campaign pages, audience count, test send, delivery report and CSV, picture upload, open and delivery receipts, device and preference registration) with authorization policy names from configuration; background dispatcher | Campaigns, ASP.NET Core |
+| `Hexta.PushCampaigns.Images.SkiaSharp` | optional server-side picture processing (upright, 1024 × 512, JPEG within 1 MB) | Campaigns, SkiaSharp (MIT) |
 | `@hexta/push-campaigns` (npm) | **new**: Angular pages for the admin and tenant campaign editors, themed by CSS variables | Angular |
 | `hexta_push` (Flutter, git) | **new**: channels ("Offers and tips"), big picture, tap → link, "opened" report, iOS Notification Service Extension | Flutter |
 
@@ -60,9 +61,9 @@ preferences (offers on/off, language) are stored by the package itself, register
 ```jsonc
 "PushCampaigns": {
   "Campaigns": {
-    "TimeZone": "Asia/Kolkata",
-    "QuietHours": { "From": "21:00", "To": "09:00" },        // never sent inside this window (sender's time zone)
-    "WeeklyCap": 2,                                          // campaign pushes per person per 7 days (all senders)
+    "TimeZone": "Asia/Kolkata",                              // default; quiet hours follow each person's own zone
+    "QuietHours": { "From": "21:00", "To": "09:00" },        // never sent inside this window (recipient's own clock)
+    "WeeklyCap": 2,                                          // campaign pushes per person per 7 days (per audience kind)
     "DefaultLanguage": "en",
     "Languages": [ { "Code": "en", "Name": "English" }, { "Code": "hi", "Name": "हिन्दी" }, { "Code": "ta", "Name": "தமிழ்" } ],
     "Image": { "MaxBytes": 1048576, "AspectRatio": "2:1" },
@@ -86,8 +87,12 @@ preferences (offers on/off, language) are stored by the package itself, register
     ],
     "Links": [ { "Key": "plan", "Label": "Plan & billing", "Path": "/business/plan" } ],   // picker in the editor; any https address also allowed
     "FestivalCalendar": { "Enabled": true, "Source": "BuiltInIndia" },
-    "Retention": { "ResultsDays": 365 },
-    "Storage": { "Schema": "push", "TablePrefix": "Push" }
+    "Retention": { "ResultsDays": 90 },                     // per-person rows; totals are kept for ever
+    "Storage": { "Schema": "push", "TablePrefix": "Push" },
+    "Personalisation": [ { "Token": "FirstName", "Fact": "firstName", "Fallback": "there", "Fallbacks": { "ta": "நண்பரே" } } ],
+    "ConfirmAudienceAbove": 1000,                            // larger audiences need an explicit confirmation
+    "Endpoints": { "OpenTokenKey": "<secret, 32+ characters>", "OpenTokenDays": 30, "DevicePolicy": null, "ReceiptsPerMinute": 300 },
+    "Dispatcher": { "IntervalSeconds": 60, "LeaseSeconds": 600 }
   }
 }
 ```
@@ -101,16 +106,33 @@ configuration fails at start-up (the core package's options validation pattern).
 - **Opt-out wins:** a person who turned "Offers and tips" off, or a customer who never said yes (tenant sender with
   `RequireOptIn`), is never sent a campaign. Order alerts and other product messages are not campaigns and never
   count.
-- **Quiet hours:** a campaign scheduled inside the window, or still sending when the window starts, waits for the
-  window to end (it is not dropped).
-- **Weekly cap:** counted per person across senders over the last 7 days; people at the cap are skipped and shown as
-  "skipped (cap)" in the results. Tenant senders also have their own per-tenant cap.
-- **Language:** the person's chosen language → the device/browser language → `DefaultLanguage`; the campaign must have
-  text in the default language.
-- **Audience count:** the editor shows "about N people (M devices)" from the same query that sends.
-- **Test send:** to the signed-in sender's own devices only, never counted.
-- **Results:** sent, failed (with the provider's error), skipped (opted out, cap, no device), opened, and the
-  product's own "did the action" events reported through the endpoints.
+- **Quiet hours, on each person's clock:** the window applies in the person's time zone (their preference → what the
+  product knows → their device's → `TimeZone`). People inside it are held, not dropped; the campaign goes out to them
+  when their window ends (phase 7, ADR 0014). Admin campaigns obey it too; an audited "send now anyway" for urgent
+  notices is a later phase.
+- **Weekly cap, per audience kind:** counted per (sender kind, person) over the last 7 days — the product's users and
+  tenants' customers never share a count. People at the cap are skipped ("weekly cap"). Tenant senders also have
+  their own per-tenant cap.
+- **Language, from anywhere:** languages are BCP 47 tags ("ta", "ar", "zh-Hans", "pt-BR", "es-419"). The person's
+  chosen language → the product's → the device's, each matched exactly then by shorter forms ("pt-BR" → "pt") →
+  `DefaultLanguage`; the campaign must have text in the default language. Right-to-left languages are marked for the
+  editor. Text limits count characters as people see them.
+- **Personalisation:** `{FirstName}` and other configured words are filled per person, with a fallback word per
+  language; unknown words are refused.
+- **Pictures:** each language may have a light and a dark picture, kept by the picture store's key and turned into an
+  address when the campaign goes out; a language without one uses the default language's.
+- **Audience count:** the editor shows "about N people (M devices)" from the same planning that sends, and a campaign
+  reaching more than `ConfirmAudienceAbove` people needs an explicit confirmation to schedule.
+- **Test send:** to the signed-in sender's own devices, or to up to 20 chosen people; never counted.
+- **Delivery report:** targeted → skipped (with reasons) → sent (accepted by the provider) → delivered (the device
+  confirmed; best effort) → opened, failed apart by the provider's error; by language, device, day and hour; people
+  with the product's display names, as JSON pages and CSV; progress while sending. Per-person rows are kept
+  `Retention:ResultsDays` (default 90), totals for ever.
+- **Sending survives restarts:** a lease per campaign and results recorded per chunk; a stopped run is resumed without
+  sending twice (except the chunk in flight).
+
+The built-in festival calendar is India's; products outside India supply their own `IFestivalCalendar` (or turn the
+calendar off). The built-in Indian states are likewise only a default option set.
 
 ## 6. Phases
 
@@ -118,7 +140,7 @@ configuration fails at start-up (the core package's options validation pattern).
    scheduling with quiet hours and the cap, sending through `IPushNotificationService`, results. Unit tests with an
    in-memory store.
 6. `WebPush` provider (browser and store customers).
-7. `EntityFrameworkCore` store with shipped migrations; `AspNetCore` endpoints.
+7. `EntityFrameworkCore` store, `AspNetCore` endpoints, `Images.SkiaSharp` picture processor, campaigns sample host (built 1 Dec 2026, ADR 0014).
 8. `@hexta/push-campaigns` Angular pages; `hexta_push` Flutter package with the iOS extension.
 9. HextaBook adapter and configuration (first product), then HextaGym.
 

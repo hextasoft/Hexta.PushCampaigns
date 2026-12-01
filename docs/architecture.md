@@ -3,8 +3,11 @@
 Status: **designed in phase 1; core built in phase 2, the Firebase provider in phase 3 and the resilience review in
 phase 4 (24 Nov 2026, [ADR 0010](adr/0010-resilience-review.md)); the campaigns engine
 (`Hexta.PushCampaigns.Campaigns`, in-memory store) in phase 5 (1 Dec 2026, [campaigns-design.md](campaigns-design.md),
-[ADR 0011](adr/0011-campaign-engine-in-the-package.md)).** Next: the endpoints package and the EF Core store
-(campaigns-design.md §6), and a live dry-run test against a real Firebase project once a test project exists. The public API is specified in [api-design.md](api-design.md); decisions are recorded in [adr/](adr/).
+[ADR 0011](adr/0011-campaign-engine-in-the-package.md)); the Entity Framework Core store, the endpoints, the SkiaSharp
+picture processor and the campaigns sample host in phase 7 (1 Dec 2026, [ADR 0014](adr/0014-phase-7-storage-endpoints-and-campaign-rules.md),
+[http-api.md](http-api.md)).** Next: the Web Push provider (phase 6 branch), the Angular and Flutter clients (phase 8),
+the HextaBook adapter (phase 9), and a live dry-run test against a real Firebase project once a test project exists.
+The public API is specified in [api-design.md](api-design.md); decisions are recorded in [adr/](adr/).
 
 ## 1. What the library is
 
@@ -23,7 +26,10 @@ the application supplying its recipients through one adapter (`IPushAudienceSour
 |---|---|---|
 | `Hexta.PushCampaigns` | Public contracts **and** the core: notification model, targets, results and errors, validation, chunking, bounded concurrency, retry, options, DI registration, logging, tracing and metrics | `Microsoft.Extensions.DependencyInjection.Abstractions`, `.Logging.Abstractions`, `.Options`, `.Options.ConfigurationExtensions` |
 | `Hexta.PushCampaigns.Firebase` | The FCM provider: options, credential loading, Firebase app lifecycle, mapping to and from Firebase types, FCM validation rules, error mapping | `Hexta.PushCampaigns`, `FirebaseAdmin` |
-| `Hexta.PushCampaigns.Campaigns` | Campaigns (phase 5): configuration with start-up validation, content per language, audience dimensions, estimate, scheduling with quiet hours, weekly and per-tenant caps, opt-out and opt-in, test sends, dispatcher, results and opens, built-in Indian states and festival calendar, storage abstraction with an in-memory store | `Hexta.PushCampaigns` and the same Microsoft.Extensions abstractions |
+| `Hexta.PushCampaigns.Campaigns` | Campaigns (phases 5 and 7): configuration with start-up validation, content per language (BCP 47, any script), personalisation, light and dark pictures by key, audience dimensions and hint, estimate, scheduling with quiet hours on each person's clock, weekly (per audience kind) and per-tenant caps, opt-out and opt-in, test sends, dispatcher with leases and resume, signed open tokens, delivery report and archiving, built-in Indian states and festival calendar, storage abstraction with an in-memory store, picture store and processor abstractions | `Hexta.PushCampaigns` and the same Microsoft.Extensions abstractions |
+| `Hexta.PushCampaigns.EntityFrameworkCore` | The store in the application's own database: `ApplyPushCampaigns()` on its DbContext (schema and prefix from `Storage`), conditional updates for status and leases; the application adds migrations | Campaigns, `Microsoft.EntityFrameworkCore.Relational` 8.0.x / 10.0.x / 11.0.x by framework |
+| `Hexta.PushCampaigns.AspNetCore` | Minimal-API endpoints of [http-api.md](http-api.md), caller resolver, picture upload with header checks, local-folder and in-memory picture stores, receipt rate limit, background dispatcher service | Campaigns, ASP.NET Core shared framework |
+| `Hexta.PushCampaigns.Images.SkiaSharp` | Optional picture processor: EXIF orientation, 1024 × 512 fill and crop, JPEG within 1 MB | Campaigns, `SkiaSharp` 4.153.1 (MIT; Linux containers add `SkiaSharp.NativeAssets.Linux.NoDependencies`) |
 
 No `Hexta.PushCampaigns.Abstractions` package in v1 ([ADR 0002](adr/0002-package-split.md)). The contracts a provider
 author needs (`IPushNotificationProvider`, the model, `PushError`) live in the core package, which is small and
@@ -312,7 +318,7 @@ dependency to every consumer.
   objects.
 - Results carry safe messages only; raw SDK exceptions are not exposed in results.
 
-## 12. Testing approach (phases 2–5)
+## 12. Testing approach (phases 2–7)
 
 - Core: unit tests against a small hand-written fake provider that records calls and the highest number running at
   once. Retry tests use millisecond delays and a real clock (no fake clock was needed).
@@ -325,6 +331,7 @@ dependency to every consumer.
 - Integration tests with a real Firebase project are off by default, enabled only by the environment variables
   `HEXTA_PUSH_FIREBASE_CREDENTIAL_FILE` (and optionally `HEXTA_PUSH_FIREBASE_TEST_TOKEN`), and always use
   `DryRun = true` (FCM validates but delivers nothing). Without the variables they are reported as skipped.
+- Campaigns (phases 5 and 7): the engine wired by hand over the in-memory store with a hand-moved clock and a recording  delivery service. Storage: one set of store contract tests runs against the in-memory store and the Entity Framework  Core store on SQLite in memory (products use PostgreSQL; the store uses only portable LINQ, conditional  `ExecuteUpdate` and UTC `DateTime` columns), plus the whole engine on SQLite through dependency injection.  Endpoints: an ASP.NET Core TestServer application with header-based test sign-in, every route of http-api.md,  and pictures made with SkiaSharp. All test projects run on net8.0, net10.0 and net11.0.
 
 ## 13. Decisions taken after phase 1 (24 Nov 2026)
 
