@@ -59,7 +59,8 @@ Firebase itself.
 
 - Firebase set-up (`Firebase.initializeApp`, `google-services.json`, `GoogleService-Info.plist`).
 - Talking to the server: the app registers the token and reports opens through its own authenticated API client, in
-  the callbacks. The package has no HTTP client for the product's server and no knowledge of its endpoints.
+  the callbacks. The package has no HTTP client for the product's server and no knowledge of its endpoints — with
+  one exception added below: the unauthenticated "delivered" report, to an address the app configures.
 - Storing preferences, routing (the app's router gets the link), analytics, crash reporting.
 - Product pushes (orders, alerts): they keep their own handling in the app.
 - Web: browsers use `@hexta/push-campaigns`; on web `init()` does nothing.
@@ -73,3 +74,46 @@ Firebase itself.
 - Each app adds the extension target once (README steps); its provisioning profile needs the new bundle id.
 - An Android data message is not delivered to an app the user force-stopped. That is the same for notification
   messages and is accepted.
+
+## Addendum (1 Dec 2026, phase 8b): dark-mode pictures, "delivered", language and time zone
+
+We took the push code of our ZippDrive app as the starting point (its iPhone extension and its Android big-picture
+drawing) and fixed what it lacked: no HTTP status or type check, no size or time limit, pictures kept in the
+documents folder for ever, and campaign text read as HTML.
+
+**Dark-mode picture.** A new optional data key `imageDark` next to `image`. Dark mode → `imageDark`, else `image`;
+each falls back to the other. The engine sends it when the campaign has a dark picture (open point for the server
+branch: content gets an optional `imageDarkUrl`).
+
+**Native part.** The package becomes a Flutter plugin with a few lines of Android (Java) and iOS (Swift) code on one
+method channel, `deviceInfo` → `{ timeZone, isDarkMode, cacheDir }`. Native because Flutter can't tell dark mode in
+the Android background isolate (it has no view there, so it always says light), and because Dart has no IANA time
+zone (`DateTime.timeZoneName` gives `IST`). Java, not Kotlin, so the plugin doesn't depend on the app's Kotlin
+set-up. We looked at `flutter_timezone` (Apache 2.0, maintained, already in HextaBook's app): it would have done the
+time zone, but with native code needed anyway the time zone is one more line, and one dependency fewer. No other new
+dependency: the cache folder comes from the same call, so no `path_provider`.
+
+**Pictures on Android** are saved to `<cache folder>/hexta_push` (written under a temporary name, then renamed) and
+drawn from the file; the bytes no longer cross to the native side twice (picture and icon). Each save removes
+pictures over a day old and all but the newest 20. The download needs status 200 and a picture type (JPEG, PNG,
+WebP, GIF, BMP; a generic type only with a picture extension in the address). Title and text are never read as
+HTML.
+
+**"Delivered" report.** `POST /delivered` with `{ "campaignId", "openToken" }`, no sign-in (the open token is
+signed, as for `/opened`). The package sends it itself, to `HextaPushConfig.deliveredUrl` (https), because the
+background isolate has none of the app's state or API client, and the iPhone extension has no Dart at all.
+Android: from the foreground handler (not waited for) and from `handleBackgroundMessage` (started before the picture
+download and waited for, as the isolate may end when the handler returns). iPhone: from the Notification Service
+Extension, address in its Info.plist (`HextaPushDeliveredURL`); the notification waits for it, at most 4 seconds.
+One attempt, a short time limit, no retries; one token once per isolate. Best effort on both: a lost report only
+lowers the delivered count. Server side (open points for the server branch): the endpoint, idempotent per token;
+"opened" implies "delivered" (`/opened` stays as it is); iPhone campaign pushes always carry `mutable-content: 1`,
+not only with a picture, or the extension never runs.
+
+**Registration.** Breaking for `onToken`: it now gets a `HextaPushRegistration` whose `toJson()` is the
+`PUT /devices` body `{ token, platform, language, timeZone }`. `language` is the app's setting when it has one,
+otherwise the phone's language as a BCP 47 tag (`ta-IN`); `timeZone` is IANA (`Asia/Kolkata`), left out when
+unknown. Sent again when either differs from the last successful registration, checked when the phone's language
+changes and when the app returns to the foreground; a failed `onToken` (it throws) is retried at the next check.
+Server side (open point): `PUT /devices` accepts `timeZone` and BCP 47 language tags (matching campaign text by the
+primary language).
