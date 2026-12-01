@@ -1,27 +1,49 @@
-// Notification Service Extension for hexta_push campaign pictures.
+// Notification Service Extension for hexta_push campaign pushes.
 //
-// Copy this file into the app's NotificationService target (see README.md in this folder). It downloads the
-// picture named in the push's `image` data key (or Firebase's `fcm_options.image`) and attaches it, so the
-// notification shows it. Anything that goes wrong — no picture, not https, too big, too slow, unsupported type —
-// shows the notification without the picture. Only Apple frameworks are used: no pods are needed.
+// Copy this file into the app's NotificationService target (see README.md in this folder). For each campaign push it:
 //
-// The push must carry `"mutable-content": 1` in `aps`, or iOS never runs this extension.
+// 1. Picks the picture for the phone's mode: `imageDark` in dark mode, `image` otherwise; each falls back to the
+//    other, then to Firebase's `fcm_options.image`. Downloads it (https, status 200, a JPEG, PNG or GIF, at most
+//    `maxBytes`, within `timeout`) and attaches it. Anything that goes wrong shows the notification without it.
+// 2. Reports "delivered" to the product (`POST` to `HextaPushDeliveredURL` from this target's Info.plist, with
+//    `{ "campaignId", "openToken" }`): one attempt, `receiptTimeout`, no retries. Best effort: iOS may stop the
+//    extension first, and a push without `mutable-content: 1` never reaches it. Leave the key out to switch it off.
+//
+// iOS gives the extension about 30 seconds in all; when it is about to stop it, the notification is shown as it is.
+// Only Apple frameworks are used: no pods are needed.
 
+import UIKit
 import UserNotifications
 
 final class NotificationService: UNNotificationServiceExtension {
-    /// The data key with the picture's https address (hexta_push payload contract).
-    private static let imageKey = "image"
+    /// Data keys of the hexta_push payload contract.
+    private enum Key {
+        static let campaignId = "campaignId"
+        static let image = "image"
+        static let imageDark = "imageDark"
+        static let openToken = "openToken"
+    }
+
+    /// The Info.plist key with the product's "delivered" address (https).
+    private static let deliveredURLKey = "HextaPushDeliveredURL"
 
     /// The largest picture attached, in bytes. Keep in step with HextaPushConfig.imageMaxBytes.
     private static let maxBytes = 1_048_576
 
-    /// How long the download may take. iOS gives the extension about 30 seconds in all.
+    /// How long the picture download may take.
     private static let timeout: TimeInterval = 15
+
+    /// How long the "delivered" report may take. The notification waits for it (and for the picture), so keep it
+    /// short.
+    private static let receiptTimeout: TimeInterval = 4
+
+    /// Downloaded pictures live in folders named with this prefix; old ones are removed on the next push.
+    private static let folderPrefix = "hexta_push-"
 
     private var contentHandler: ((UNNotificationContent) -> Void)?
     private var bestAttemptContent: UNMutableNotificationContent?
-    private var downloadTask: URLSessionDownloadTask?
+    private var tasks: [URLSessionTask] = []
+    private let lock = NSLock()
 
     override func didReceive(
         _ request: UNNotificationRequest,
@@ -33,48 +55,93 @@ final class NotificationService: UNNotificationServiceExtension {
             return
         }
         bestAttemptContent = content
+        Self.removeOldFolders()
 
-        guard let url = Self.imageURL(in: content.userInfo) else {
-            deliver()
-            return
+        let userInfo = content.userInfo
+        let group = DispatchGroup()
+
+        if let receipt = Self.receiptRequest(for: userInfo) {
+            group.enter()
+            start(Self.session(timeout: Self.receiptTimeout).dataTask(with: receipt) { _, _, _ in
+                // Fire and forget: the answer doesn't change what is shown.
+                group.leave()
+            })
         }
 
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.timeoutIntervalForRequest = Self.timeout
-        configuration.timeoutIntervalForResource = Self.timeout
-        let session = URLSession(configuration: configuration)
-        downloadTask = session.downloadTask(with: url) { [weak self] location, response, error in
-            defer { session.finishTasksAndInvalidate() }
-            guard let self else { return }
-            if error == nil, let location, let response,
-               let attachment = Self.attachment(from: location, response: response) {
-                self.bestAttemptContent?.attachments = [attachment]
-            }
-            self.deliver()
+        let isDarkMode = UITraitCollection.current.userInterfaceStyle == .dark
+        if let url = Self.imageURL(in: userInfo, isDarkMode: isDarkMode) {
+            group.enter()
+            start(Self.session(timeout: Self.timeout).downloadTask(with: url) { [weak self] location, response, error in
+                if error == nil, let location, let response,
+                   let attachment = Self.attachment(from: location, response: response) {
+                    self?.setAttachment(attachment)
+                }
+                group.leave()
+            })
         }
-        downloadTask?.resume()
+
+        group.notify(queue: .main) { [weak self] in self?.deliver() }
     }
 
-    /// iOS is about to stop the extension: show the notification as it is, without the picture.
+    /// iOS is about to stop the extension: show the notification as it is.
     override func serviceExtensionTimeWillExpire() {
-        downloadTask?.cancel()
+        lock.lock()
+        let running = tasks
+        lock.unlock()
+        running.forEach { $0.cancel() }
         deliver()
+    }
+
+    private func start(_ task: URLSessionTask) {
+        lock.lock()
+        tasks.append(task)
+        lock.unlock()
+        task.resume()
+    }
+
+    private func setAttachment(_ attachment: UNNotificationAttachment) {
+        lock.lock()
+        bestAttemptContent?.attachments = [attachment]
+        lock.unlock()
     }
 
     /// Hands the content to iOS once.
     private func deliver() {
-        guard let contentHandler, let content = bestAttemptContent else { return }
-        self.contentHandler = nil
-        contentHandler(content)
+        lock.lock()
+        let handler = contentHandler
+        let content = bestAttemptContent
+        contentHandler = nil
+        lock.unlock()
+        guard let handler, let content else { return }
+        handler(content)
     }
 
-    /// The picture's address: the `image` data key, else Firebase's `fcm_options.image`. https only.
-    private static func imageURL(in userInfo: [AnyHashable: Any]) -> URL? {
-        var address = userInfo[imageKey] as? String
-        if address == nil, let options = userInfo["fcm_options"] as? [String: Any] {
-            address = options["image"] as? String
+    private static func session(timeout: TimeInterval) -> URLSession {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForRequest = timeout
+        configuration.timeoutIntervalForResource = timeout
+        configuration.waitsForConnectivity = false
+        return URLSession(configuration: configuration)
+    }
+
+    // MARK: - Picture
+
+    /// The picture for the phone's mode: dark → `imageDark`, else `image`; each falls back to the other, then to
+    /// Firebase's `fcm_options.image`. https only.
+    static func imageURL(in userInfo: [AnyHashable: Any], isDarkMode: Bool) -> URL? {
+        let keys = isDarkMode ? [Key.imageDark, Key.image] : [Key.image, Key.imageDark]
+        var candidates = keys.map { userInfo[$0] as? String }
+        if let options = userInfo["fcm_options"] as? [String: Any] {
+            candidates.append(options["image"] as? String)
         }
-        guard let trimmed = address?.trimmingCharacters(in: .whitespacesAndNewlines),
+        for candidate in candidates {
+            if let url = httpsURL(candidate) { return url }
+        }
+        return nil
+    }
+
+    private static func httpsURL(_ address: String?) -> URL? {
+        guard let trimmed = address?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty,
               let url = URL(string: trimmed),
               url.scheme?.lowercased() == "https",
               url.host?.isEmpty == false else {
@@ -85,7 +152,7 @@ final class NotificationService: UNNotificationServiceExtension {
 
     /// The downloaded file as an attachment, or nil when it is not a successful, small enough JPEG, PNG or GIF.
     private static func attachment(from location: URL, response: URLResponse) -> UNNotificationAttachment? {
-        if let http = response as? HTTPURLResponse, http.statusCode != 200 { return nil }
+        guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { return nil }
         guard let fileExtension = fileExtension(for: response) else { return nil }
 
         let fileManager = FileManager.default
@@ -96,13 +163,15 @@ final class NotificationService: UNNotificationServiceExtension {
         }
 
         // iOS needs the right file extension to read the picture; the attachment takes the file over.
-        let folder = fileManager.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let folder = fileManager.temporaryDirectory
+            .appendingPathComponent(folderPrefix + UUID().uuidString, isDirectory: true)
         let file = folder.appendingPathComponent("image.\(fileExtension)")
         do {
             try fileManager.createDirectory(at: folder, withIntermediateDirectories: true)
             try fileManager.moveItem(at: location, to: file)
             return try UNNotificationAttachment(identifier: "image", url: file, options: nil)
         } catch {
+            try? fileManager.removeItem(at: folder)
             return nil
         }
     }
@@ -113,15 +182,60 @@ final class NotificationService: UNNotificationServiceExtension {
         case "image/jpeg", "image/jpg": return "jpg"
         case "image/png": return "png"
         case "image/gif": return "gif"
-        default:
-            // Some servers send a generic type; trust a known extension in the address instead.
-            let pathExtension = response.url?.pathExtension.lowercased() ?? ""
-            switch pathExtension {
+        case nil, "application/octet-stream", "binary/octet-stream":
+            // A generic type: trust a known extension in the address instead.
+            switch response.url?.pathExtension.lowercased() ?? "" {
             case "jpg", "jpeg": return "jpg"
             case "png": return "png"
             case "gif": return "gif"
             default: return nil
             }
+        default:
+            return nil
         }
+    }
+
+    /// Removes picture folders older than a day (iOS has taken the picture over by then), so they never pile up.
+    private static func removeOldFolders() {
+        let fileManager = FileManager.default
+        let oldest = Date().addingTimeInterval(-24 * 60 * 60)
+        guard let folders = try? fileManager.contentsOfDirectory(
+            at: fileManager.temporaryDirectory,
+            includingPropertiesForKeys: [.contentModificationDateKey]
+        ) else { return }
+        for folder in folders where folder.lastPathComponent.hasPrefix(folderPrefix) {
+            let values = try? folder.resourceValues(forKeys: [.contentModificationDateKey])
+            if let modified = values?.contentModificationDate, modified < oldest {
+                try? fileManager.removeItem(at: folder)
+            }
+        }
+    }
+
+    // MARK: - Delivered
+
+    /// `POST HextaPushDeliveredURL` with `{ "campaignId", "openToken" }`, or nil when the push is not a campaign
+    /// push, has no open token, or the app hasn't set the address.
+    static func receiptRequest(for userInfo: [AnyHashable: Any], bundle: Bundle = .main) -> URLRequest? {
+        guard let campaignId = text(userInfo[Key.campaignId]),
+              let openToken = text(userInfo[Key.openToken]),
+              let url = httpsURL(bundle.object(forInfoDictionaryKey: deliveredURLKey) as? String),
+              let body = try? JSONSerialization.data(
+                  withJSONObject: ["campaignId": campaignId, "openToken": openToken]
+              ) else {
+            return nil
+        }
+        var request = URLRequest(url: url, timeoutInterval: receiptTimeout)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = body
+        return request
+    }
+
+    private static func text(_ value: Any?) -> String? {
+        guard let trimmed = (value as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty else {
+            return nil
+        }
+        return trimmed
     }
 }

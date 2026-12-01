@@ -14,8 +14,13 @@ abstract final class HextaPushKeys {
   /// The text under the title.
   static const body = 'body';
 
-  /// An https address of the picture (optional).
+  /// An https address of the picture (optional), made for a light screen. Also
+  /// used in dark mode when there is no [imageDark].
   static const image = 'image';
+
+  /// An https address of the picture for a phone in dark mode (optional).
+  /// Used in light mode only when there is no [image].
+  static const imageDark = 'imageDark';
 
   /// Where a tap takes the person: a link key configured on the server (such
   /// as `plan`, which the app maps to a screen) or an https address.
@@ -25,8 +30,8 @@ abstract final class HextaPushKeys {
   /// campaigns).
   static const channel = 'channel';
 
-  /// A signed token the app sends back with "opened" (`POST /opened`), so a
-  /// tap can be reported before sign-in finishes.
+  /// A signed token sent back with "delivered" (`POST /delivered`) and
+  /// "opened" (`POST /opened`), so both can be reported without sign-in.
   static const openToken = 'openToken';
 }
 
@@ -39,6 +44,7 @@ class HextaPushMessage {
     this.title,
     this.body,
     this.imageUrl,
+    this.imageDarkUrl,
     this.link,
     this.channelId,
     this.openToken,
@@ -57,6 +63,14 @@ class HextaPushMessage {
   /// The picture's https address, or null (also when the server sent an
   /// address that isn't https).
   final String? imageUrl;
+
+  /// The dark-mode picture's https address, or null (likewise).
+  final String? imageDarkUrl;
+
+  /// The picture to show: in dark mode the dark picture, else the light one;
+  /// each falls back to the other. Null when the message has neither.
+  String? imageUrlFor({required bool isDarkMode}) =>
+      isDarkMode ? imageDarkUrl ?? imageUrl : imageUrl ?? imageDarkUrl;
 
   /// The link as the server sent it (see [isSafeLink]), or null.
   final String? link;
@@ -97,6 +111,7 @@ class HextaPushMessage {
     final body = _text(strings[HextaPushKeys.body]) ?? _text(notificationBody);
     if (title == null && body == null) return null;
     final image = _text(strings[HextaPushKeys.image]);
+    final imageDark = _text(strings[HextaPushKeys.imageDark]);
     final link = _text(strings[HextaPushKeys.link]);
     return HextaPushMessage(
       data: strings,
@@ -104,6 +119,9 @@ class HextaPushMessage {
       title: title,
       body: body,
       imageUrl: image != null && isHttpsUrl(image) ? image : null,
+      imageDarkUrl: imageDark != null && isHttpsUrl(imageDark)
+          ? imageDark
+          : null,
       link: link != null && isSafeLink(link) ? link : null,
       channelId: _text(strings[HextaPushKeys.channel]),
       openToken: _text(strings[HextaPushKeys.openToken]),

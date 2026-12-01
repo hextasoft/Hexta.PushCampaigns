@@ -94,4 +94,48 @@ void main() {
     expect(HextaPushPlatform.android.wireName, 'android');
     expect(HextaPushPlatform.ios.wireName, 'ios');
   });
+
+  group('delivered reports', () {
+    HextaPushConfig withDelivered(Uri? url, {Duration? timeout}) =>
+        HextaPushConfig(
+          channels: const [offers],
+          defaultChannelId: 'offers',
+          deliveredUrl: url,
+          receiptTimeout: timeout ?? const Duration(seconds: 5),
+        );
+
+    test('are off by default', () {
+      expect(configWith().deliveredUrl, isNull);
+      expect(configWith().receiptTimeout, const Duration(seconds: 5));
+    });
+
+    test('accept an https address', () {
+      expect(
+        withDelivered(
+          Uri.parse('https://api.example.com/push/delivered'),
+        ).validate(),
+        isEmpty,
+      );
+    });
+
+    test('refuse an address that is not https', () {
+      for (final url in ['http://api.example.com/delivered', '/delivered']) {
+        expect(
+          withDelivered(Uri.parse(url)).validate(),
+          contains('The "delivered" address must be an https address.'),
+          reason: url,
+        );
+      }
+    });
+
+    test('need a short time limit', () {
+      for (final timeout in [Duration.zero, const Duration(minutes: 1)]) {
+        expect(
+          withDelivered(null, timeout: timeout).validate(),
+          hasLength(1),
+          reason: '$timeout',
+        );
+      }
+    });
+  });
 }

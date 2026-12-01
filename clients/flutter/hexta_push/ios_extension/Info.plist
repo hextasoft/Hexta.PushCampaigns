@@ -4,6 +4,8 @@
 <dict>
 	<key>CFBundleDisplayName</key>
 	<string>NotificationService</string>
+	<key>HextaPushDeliveredURL</key>
+	<string>https://api.example.com/push/delivered</string>
 	<key>NSExtension</key>
 	<dict>
 		<key>NSExtensionPointIdentifier</key>

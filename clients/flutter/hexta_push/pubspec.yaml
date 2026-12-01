@@ -1,8 +1,9 @@
 name: hexta_push
 description: >-
-  Push campaign client for Flutter apps: notification channels, big pictures,
-  tap to link and "opened" reports, driven by configuration.
-version: 0.1.0
+  Push campaign client for Flutter apps: notification channels, big pictures
+  (light and dark), tap to link, "delivered" and "opened" reports, and device
+  registration with language and time zone, driven by configuration.
+version: 0.2.0
 publish_to: none
 
 environment:
@@ -19,3 +20,16 @@ dev_dependencies:
   flutter_test:
     sdk: flutter
   very_good_analysis: ^10.3.0
+
+# A small native part (Android Java, iOS Swift) answers what the Dart side
+# can't answer everywhere: the IANA time zone, whether the phone is in dark
+# mode (also in the background isolate, where Flutter has no view), and the
+# app's cache folder for downloaded pictures.
+flutter:
+  plugin:
+    platforms:
+      android:
+        package: com.hextasoft.hexta_push
+        pluginClass: HextaPushPlugin
+      ios:
+        pluginClass: HextaPushPlugin

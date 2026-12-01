@@ -1,14 +1,22 @@
-# iPhone pictures: the Notification Service Extension
+# iPhone pictures and "delivered": the Notification Service Extension
 
 iOS shows a push's picture only if the app has a Notification Service Extension that downloads it and attaches it.
-An extension is its own Xcode target, so it can't come from a Dart package. Copy this template into each app once.
+On iPhone the extension is also the only app code that runs when a push arrives while the app is closed, so it is
+what reports "delivered". An extension is its own Xcode target, so it can't come from a Dart package. Copy this
+template into each app once.
 
 Files here:
 
-- `NotificationService.swift`: the extension. It reads the `image` data key (or Firebase's `fcm_options.image`),
-  downloads it (https only, at most 1 MB, 15 seconds), and attaches it. On any failure the notification is shown
-  without the picture.
-- `Info.plist`: for reference. Xcode makes one when it creates the target; it should match this one.
+- `NotificationService.swift`: the extension. For each campaign push it
+  - picks the picture for the phone's mode: `imageDark` in dark mode, `image` in light mode; each falls back to the
+    other, then to Firebase's `fcm_options.image`;
+  - downloads it (https only, status 200, a JPEG, PNG or GIF, at most 1 MB, 15 seconds) and attaches it. On any
+    failure the notification is shown without the picture. Picture folders older than a day are removed on the next
+    push;
+  - reports "delivered": `POST` to the address in `HextaPushDeliveredURL` with `{ "campaignId", "openToken" }`
+    (one attempt, 4 seconds, no retries, no sign-in: the open token is signed).
+- `Info.plist`: for reference. Xcode makes one when it creates the target; it should match this one, plus the
+  `HextaPushDeliveredURL` key with the product's address.
 
 No app group, no pods and no Firebase SDK are needed: the extension uses only Apple frameworks.
 
@@ -20,6 +28,10 @@ No app group, no pods and no Firebase SDK are needed: the extension uses only Ap
    Finish. When Xcode asks to activate the new scheme, choose **Cancel** (keep building Runner).
 4. Replace the generated `NotificationService/NotificationService.swift` with the one in this folder. Check the
    generated `Info.plist` has the `NSExtension` keys shown in this folder's `Info.plist`.
+   Then add the "delivered" address to the extension's `Info.plist`: key `HextaPushDeliveredURL`, type String, value the
+   product's https address (the same one the app gives `HextaPushConfig.deliveredUrl`). For flavours, set it from
+   a build setting (`$(HEXTA_PUSH_DELIVERED_URL)`, defined per configuration). Without the key nothing is reported;
+   the picture still works.
 5. Select the **NotificationService** target → **General**:
    - **Minimum Deployments**: the same iOS version as Runner (for example 15.0).
    - **Bundle Identifier**: the app's id plus `.NotificationService`, for example
@@ -38,9 +50,9 @@ No app group, no pods and no Firebase SDK are needed: the extension uses only Ap
 
 ## What the push must carry
 
-The extension runs only when `aps` has `"mutable-content": 1` and the push has an alert. The server sends
-`mutable-content: 1` whenever the campaign has a picture (see the package README, "Payload contract"). An example
-APNs payload as the phone receives it:
+The extension runs only when `aps` has `"mutable-content": 1` and the push has an alert. For "delivered" to be
+counted on iPhone, the server must send `mutable-content: 1` with every campaign push, not only those with a
+picture (see the package README, "Payload contract"). An example APNs payload as the phone receives it:
 
 ```json
 {
@@ -51,6 +63,7 @@ APNs payload as the phone receives it:
   },
   "campaignId": "c_1042",
   "image": "https://cdn.example.com/campaigns/pongal.jpg",
+  "imageDark": "https://cdn.example.com/campaigns/pongal-dark.jpg",
   "link": "plan",
   "channel": "offers",
   "openToken": "…"
@@ -62,4 +75,13 @@ APNs payload as the phone receives it:
 - Pictures: JPEG, PNG or GIF, at most 1 MB (`maxBytes` in the Swift file; keep it in step with the server's
   `Image.MaxBytes` and the app's `HextaPushConfig.imageMaxBytes`).
 - iOS stops the extension after about 30 seconds; the notification is then shown without the picture.
+- The notification waits for the picture and the "delivered" report (at most 4 seconds) before it shows. On a very
+  slow connection a campaign push without a picture can appear up to 4 seconds later; that is the price of the
+  report getting out before iOS stops the extension.
+- "Delivered" is best effort on iPhone: it is not sent when the push has no `mutable-content`, when the app has no
+  extension, when iOS stops the extension first (low memory, Low Power Mode) or when the phone is offline. A tap
+  still reports "opened", and the server counts every opened message as delivered, so the delivered count is never
+  below the opened count.
+- Dark mode is read from `UITraitCollection.current`. When iOS doesn't say (it can be "unspecified" in an
+  extension), the light picture is used.
 - The "Offers and tips" switch has no system channel on iPhone: the server opt-out is what stops campaigns.

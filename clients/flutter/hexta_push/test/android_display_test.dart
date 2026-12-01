@@ -99,73 +99,156 @@ void main() {
     );
   });
 
-  group('fetchNotificationImage', () {
-    late HttpServer server;
-    late String baseUrl;
-
-    setUp(() async {
-      server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-      baseUrl = 'http://${server.address.address}:${server.port}';
-      server.listen((request) async {
-        switch (request.uri.path) {
-          case '/small.jpg':
-            request.response.add(List.filled(100, 7));
-          case '/big.jpg':
-            request.response.add(List.filled(5000, 7));
-          case '/slow.jpg':
-            await Future<void>.delayed(const Duration(seconds: 2));
-            request.response.add(List.filled(10, 7));
-          default:
-            request.response.statusCode = HttpStatus.notFound;
-        }
-        await request.response.close();
-      });
-    });
-
-    tearDown(() => server.close(force: true));
-
-    Future<Uint8List?> fetch(
-      String path, {
-      Duration timeout = const Duration(seconds: 5),
-      int maxBytes = 1000,
-    }) => fetchNotificationImage(
-      '$baseUrl$path',
-      timeout: timeout,
-      maxBytes: maxBytes,
-      requireHttps: false,
-    );
-
-    test('returns the bytes', () async {
-      expect(await fetch('/small.jpg'), hasLength(100));
-    });
-
-    test('skips a picture over the size limit', () async {
-      expect(await fetch('/big.jpg'), isNull);
-    });
-
-    test('gives up after the time limit', () async {
+  group('plain text and picture files', () {
+    test('shows a picture from a downloaded file', () {
+      final android = androidDetailsFor(
+        message(),
+        config,
+        picture: Uint8List.fromList([1, 2, 3]),
+        picturePath: '/cache/hexta_push/abc.img',
+      ).android!;
+      final style = android.styleInformation! as BigPictureStyleInformation;
       expect(
-        await fetch(
-          '/slow.jpg',
-          timeout: const Duration(milliseconds: 200),
-        ),
-        isNull,
+        (style.bigPicture as FilePathAndroidBitmap).data,
+        '/cache/hexta_push/abc.img',
       );
+      expect(android.largeIcon, isA<FilePathAndroidBitmap>());
     });
 
-    test('returns null for a missing picture', () async {
-      expect(await fetch('/missing.jpg'), isNull);
-    });
+    test('never reads campaign text as HTML', () {
+      final html = message({'title': '<b>Sale</b>', 'body': '<i>50%</i>'});
+      final text =
+          androidDetailsFor(html, config).android!.styleInformation!
+              as BigTextStyleInformation;
+      expect(text.htmlFormatBigText, isFalse);
+      expect(text.htmlFormatContentTitle, isFalse);
+      expect(text.htmlFormatSummaryText, isFalse);
+      expect(text.htmlFormatContent, isFalse);
+      expect(text.htmlFormatTitle, isFalse);
 
-    test('refuses plain http unless told otherwise', () async {
-      expect(
-        await fetchNotificationImage(
-          '$baseUrl/small.jpg',
-          timeout: const Duration(seconds: 5),
-          maxBytes: 1000,
-        ),
-        isNull,
-      );
+      final picture =
+          androidDetailsFor(
+                html,
+                config,
+                picture: Uint8List.fromList([1]),
+              ).android!.styleInformation!
+              as BigPictureStyleInformation;
+      expect(picture.htmlFormatContentTitle, isFalse);
+      expect(picture.htmlFormatSummaryText, isFalse);
+      expect(picture.htmlFormatContent, isFalse);
+      expect(picture.htmlFormatTitle, isFalse);
     });
   });
+
+  group('drawOnAndroid', () {
+    late _FakeNotifications plugin;
+    late List<String> fetched;
+    late Directory temp;
+
+    setUp(() async {
+      plugin = _FakeNotifications();
+      fetched = [];
+      temp = await Directory.systemTemp.createTemp('hexta_push_draw');
+    });
+
+    tearDown(() => temp.delete(recursive: true));
+
+    Future<Uint8List?> fetchImage(
+      String url, {
+      required Duration timeout,
+      required int maxBytes,
+    }) async {
+      fetched.add(url);
+      return Uint8List.fromList([9, 9, 9]);
+    }
+
+    final both = {
+      'image': 'https://cdn.example.com/light.jpg',
+      'imageDark': 'https://cdn.example.com/dark.jpg',
+    };
+
+    test('a phone in dark mode gets the dark picture', () async {
+      await drawOnAndroid(
+        plugin,
+        message(both),
+        config,
+        fetchImage: fetchImage,
+        isDarkMode: true,
+      );
+      expect(fetched, ['https://cdn.example.com/dark.jpg']);
+      expect(plugin.shown, hasLength(1));
+    });
+
+    test('a phone in light mode gets the light picture', () async {
+      await drawOnAndroid(
+        plugin,
+        message(both),
+        config,
+        fetchImage: fetchImage,
+      );
+      expect(fetched, ['https://cdn.example.com/light.jpg']);
+    });
+
+    test('saves the picture in the cache and draws it from there', () async {
+      final cache = HextaPushPictureCache(temp);
+      await drawOnAndroid(
+        plugin,
+        message(both),
+        config,
+        fetchImage: fetchImage,
+        cache: cache,
+      );
+      final file = cache.fileFor('https://cdn.example.com/light.jpg');
+      expect(file.readAsBytesSync(), [9, 9, 9]);
+      final style =
+          plugin.shown.single.android!.styleInformation!
+              as BigPictureStyleInformation;
+      expect((style.bigPicture as FilePathAndroidBitmap).data, file.path);
+    });
+
+    test('draws text only when the picture fails', () async {
+      await drawOnAndroid(
+        plugin,
+        message(both),
+        config,
+        fetchImage: (url, {required timeout, required maxBytes}) async => null,
+      );
+      expect(
+        plugin.shown.single.android!.styleInformation,
+        isA<BigTextStyleInformation>(),
+      );
+    });
+
+    test('skips a channel the person turned off, unfetched', () async {
+      final drawn = await drawOnAndroid(
+        plugin,
+        message(both),
+        HextaPushConfig(
+          channels: config.channels,
+          defaultChannelId: 'offers',
+          isChannelEnabled: (channelId) => channelId != 'offers',
+        ),
+        fetchImage: fetchImage,
+      );
+      expect(drawn, isFalse);
+      expect(fetched, isEmpty);
+      expect(plugin.shown, isEmpty);
+    });
+  });
+}
+
+class _FakeNotifications extends Fake
+    implements FlutterLocalNotificationsPlugin {
+  final shown = <NotificationDetails>[];
+
+  @override
+  Future<void> show({
+    required int id,
+    String? title,
+    String? body,
+    NotificationDetails? notificationDetails,
+    String? payload,
+  }) async {
+    shown.add(notificationDetails!);
+  }
 }

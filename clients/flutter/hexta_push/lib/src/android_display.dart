@@ -1,55 +1,11 @@
 import 'dart:async';
 import 'dart:developer' as developer;
-import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:hexta_push/src/config.dart';
 import 'package:hexta_push/src/message.dart';
-
-/// Downloads a picture; null when it can't be had in time or is too big.
-typedef HextaPushImageFetcher =
-    Future<Uint8List?> Function(
-      String url, {
-      required Duration timeout,
-      required int maxBytes,
-    });
-
-/// Downloads the picture at [url] for a notification: https only (unless
-/// [requireHttps] is false, for tests), within [timeout], at most [maxBytes].
-/// Returns null on any failure, so the notification is shown without the
-/// picture rather than late or not at all.
-Future<Uint8List?> fetchNotificationImage(
-  String url, {
-  required Duration timeout,
-  required int maxBytes,
-  bool requireHttps = true,
-}) async {
-  final uri = Uri.tryParse(url);
-  if (uri == null || uri.host.isEmpty) return null;
-  final isAllowed = isHttpsUrl(url) || (!requireHttps && uri.isScheme('http'));
-  if (!isAllowed) return null;
-  final client = HttpClient()..connectionTimeout = timeout;
-  try {
-    return await () async {
-      final request = await client.getUrl(uri);
-      final response = await request.close();
-      if (response.statusCode != HttpStatus.ok) return null;
-      if (response.contentLength > maxBytes) return null;
-      final bytes = BytesBuilder(copy: false);
-      await for (final chunk in response) {
-        bytes.add(chunk);
-        if (bytes.length > maxBytes) return null;
-      }
-      return bytes.isEmpty ? null : bytes.takeBytes();
-    }().timeout(timeout);
-  } on Object catch (error) {
-    developer.log('Picture not fetched', name: 'hexta_push', error: error);
-    return null;
-  } finally {
-    client.close(force: true);
-  }
-}
+import 'package:hexta_push/src/picture.dart';
 
 /// The Android channel for [channel].
 AndroidNotificationChannel androidChannelFor(HextaPushChannel channel) =>
@@ -60,21 +16,27 @@ AndroidNotificationChannel androidChannelFor(HextaPushChannel channel) =>
       importance: _importance(channel.importance),
     );
 
-/// How [message] is drawn on Android: on its channel (or the default), with
-/// [picture] as a big picture when there is one, as big text otherwise.
+/// How [message] is drawn on Android: on its channel (or the default), with a
+/// big picture when there is one — read from [picturePath] (a downloaded
+/// file) or else from [picture] (its bytes) — as big text otherwise.
+///
+/// Campaign text is always shown as plain text: never read as HTML, so a
+/// campaign can't change how the notification looks or hide text in markup.
 NotificationDetails androidDetailsFor(
   HextaPushMessage message,
   HextaPushConfig config, {
   Uint8List? picture,
+  String? picturePath,
 }) {
   final channel = config.channelFor(message.channelId);
+  final bitmap = _bitmap(picture: picture, picturePath: picturePath);
   final StyleInformation style;
-  if (picture != null) {
+  if (bitmap != null) {
     style = BigPictureStyleInformation(
-      ByteArrayAndroidBitmap(picture),
+      bitmap,
       contentTitle: message.title,
       summaryText: message.body,
-      largeIcon: ByteArrayAndroidBitmap(picture),
+      largeIcon: bitmap,
       hideExpandedLargeIcon: true,
     );
   } else {
@@ -92,7 +54,7 @@ NotificationDetails androidDetailsFor(
       priority: _priority(channel.importance),
       icon: config.androidIcon,
       color: config.color,
-      largeIcon: picture == null ? null : ByteArrayAndroidBitmap(picture),
+      largeIcon: bitmap,
       styleInformation: style,
     ),
   );
@@ -108,20 +70,23 @@ bool drawsOnAndroid({
   required bool hasNotificationBlock,
 }) => inForeground || !hasNotificationBlock;
 
-/// Draws [message] on Android with [plugin]: fetches its picture, checks the
-/// channel is wanted, and shows it. Never throws; returns whether it was
-/// shown.
+/// Draws [message] on Android with [plugin]: checks the channel is wanted,
+/// fetches the picture for the screen's mode ([isDarkMode]: the dark picture
+/// if there is one), saves it in [cache] when given, and shows it. Never
+/// throws; returns whether it was shown.
 Future<bool> drawOnAndroid(
   FlutterLocalNotificationsPlugin plugin,
   HextaPushMessage message,
   HextaPushConfig config, {
   HextaPushImageFetcher fetchImage = fetchNotificationImage,
+  bool isDarkMode = false,
+  HextaPushPictureCache? cache,
 }) async {
   try {
     final channel = config.channelFor(message.channelId);
     final isWanted = await config.isChannelEnabled?.call(channel.id) ?? true;
     if (!isWanted) return false;
-    final imageUrl = message.imageUrl;
+    final imageUrl = message.imageUrlFor(isDarkMode: isDarkMode);
     final picture = imageUrl == null
         ? null
         : await fetchImage(
@@ -129,11 +94,19 @@ Future<bool> drawOnAndroid(
             timeout: config.imageTimeout,
             maxBytes: config.imageMaxBytes,
           );
+    final pictureFile = picture == null || imageUrl == null
+        ? null
+        : await cache?.save(imageUrl, picture);
     await plugin.show(
       id: message.notificationId,
       title: message.title,
       body: message.body,
-      notificationDetails: androidDetailsFor(message, config, picture: picture),
+      notificationDetails: androidDetailsFor(
+        message,
+        config,
+        picture: picture,
+        picturePath: pictureFile?.path,
+      ),
       payload: message.toPayload(),
     );
     return true;
@@ -146,6 +119,12 @@ Future<bool> drawOnAndroid(
     );
     return false;
   }
+}
+
+AndroidBitmap<Object>? _bitmap({Uint8List? picture, String? picturePath}) {
+  if (picturePath != null) return FilePathAndroidBitmap(picturePath);
+  if (picture != null) return ByteArrayAndroidBitmap(picture);
+  return null;
 }
 
 Importance _importance(HextaPushImportance importance) => switch (importance) {

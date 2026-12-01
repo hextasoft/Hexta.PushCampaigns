@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:ui' show Color;
 
+import 'package:hexta_push/src/registration.dart';
+
 /// How strongly a channel's notifications interrupt the person (Android 8 and
 /// later; ignored on iPhone).
 ///
@@ -58,16 +60,15 @@ class HextaPushChannel {
   final HextaPushImportance importance;
 }
 
-/// Called with this device's push token: the app registers it with its own
-/// server, together with the platform and the language to send campaigns in.
-/// Called at start-up, when Firebase replaces the token, and on
-/// `refreshRegistration`.
+/// Called with this device's registration (push token, platform, language as
+/// a BCP 47 tag such as `ta-IN`, IANA time zone such as `Asia/Kolkata`): the
+/// app sends it to its own server (`PUT /devices`, body
+/// [HextaPushRegistration.toJson]). Called at start-up, when Firebase replaces
+/// the token, on `refreshRegistration`, and when the phone's language or time
+/// zone has changed since the last one. Throw when the server call fails, so
+/// the package tries again on the next change check.
 typedef HextaPushTokenCallback =
-    FutureOr<void> Function(
-      String token,
-      HextaPushPlatform platform,
-      String language,
-    );
+    FutureOr<void> Function(HextaPushRegistration registration);
 
 /// Called when the person taps a campaign notification: the app reports
 /// "opened" to its server (`POST /opened` with [campaignId] and [openToken]).
@@ -114,9 +115,10 @@ typedef HextaPushChannelEnabledCheck =
 ///   ],
 ///   defaultChannelId: 'offers',
 ///   androidIcon: '@drawable/ic_stat_notify',
-///   onToken: (token, platform, language) => api.registerDevice(...),
+///   onToken: (registration) => api.putDevice(registration.toJson()),
 ///   onOpen: (campaignId, {openToken, link}) =>
 ///       api.reportOpened(campaignId, openToken),
+///   deliveredUrl: Uri.parse('https://api.example.com/push/delivered'),
 ///   onLink: (link) => router.go(routeForLink(link)),
 /// );
 /// ```
@@ -136,6 +138,8 @@ class HextaPushConfig {
     this.language,
     this.imageTimeout = const Duration(seconds: 8),
     this.imageMaxBytes = 1024 * 1024,
+    this.deliveredUrl,
+    this.receiptTimeout = const Duration(seconds: 5),
     this.requestPermissionOnInit = true,
     this.showInForegroundOnIos = true,
     this.holdLinksUntilReady = false,
@@ -171,8 +175,20 @@ class HextaPushConfig {
   final HextaPushChannelEnabledCheck? isChannelEnabled;
 
   /// The language to send campaigns in, such as `ta` (the person's choice in
-  /// the app). Null: the device language.
+  /// the app). Null, or an empty string: the phone's language as a BCP 47
+  /// tag (`ta-IN`).
   final String Function()? language;
+
+  /// The product's "delivered" address, such as
+  /// `https://api.example.com/push/delivered` (https). When set, the package
+  /// reports each Android campaign push that arrives (`POST` with
+  /// `{ "campaignId", "openToken" }`, no sign-in: the open token is signed),
+  /// also from the background handler. iPhone reports from the Notification
+  /// Service Extension (see `ios_extension/README.md`). Null: not reported.
+  final Uri? deliveredUrl;
+
+  /// How long a "delivered" report may take; it is tried once.
+  final Duration receiptTimeout;
 
   /// How long a message's picture may take to download before the
   /// notification is shown without it.
@@ -244,6 +260,18 @@ class HextaPushConfig {
     }
     if (imageMaxBytes <= 0) {
       problems.add('The picture size limit must be above zero.');
+    }
+    final delivered = deliveredUrl;
+    if (delivered != null &&
+        (!delivered.isScheme('https') || delivered.host.isEmpty)) {
+      problems.add('The "delivered" address must be an https address.');
+    }
+    if (receiptTimeout <= Duration.zero ||
+        receiptTimeout > const Duration(seconds: 30)) {
+      problems.add(
+        'The "delivered" time limit must be above zero and at most '
+        '30 seconds.',
+      );
     }
     return problems;
   }

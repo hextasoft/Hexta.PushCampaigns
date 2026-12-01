@@ -191,4 +191,49 @@ void main() {
       expect(first.notificationId, greaterThanOrEqualTo(0));
     });
   });
+
+  group('light and dark pictures', () {
+    const light = 'https://cdn.example.com/pongal-light.jpg';
+    const dark = 'https://cdn.example.com/pongal-dark.jpg';
+
+    HextaPushMessage withImages(Map<String, String> images) =>
+        HextaPushMessage.fromData(campaignData({'image': '', ...images}))!;
+
+    test('picks the dark picture in dark mode and the light one otherwise', () {
+      final message = withImages({'image': light, 'imageDark': dark});
+      expect(message.imageUrlFor(isDarkMode: true), dark);
+      expect(message.imageUrlFor(isDarkMode: false), light);
+    });
+
+    test('dark mode falls back to the light picture', () {
+      final message = withImages({'image': light});
+      expect(message.imageUrlFor(isDarkMode: true), light);
+    });
+
+    test('light mode falls back to the dark picture', () {
+      final message = withImages({'imageDark': dark});
+      expect(message.imageUrlFor(isDarkMode: false), dark);
+    });
+
+    test('no picture without either', () {
+      final message = withImages({});
+      expect(message.imageUrlFor(isDarkMode: true), isNull);
+      expect(message.imageUrlFor(isDarkMode: false), isNull);
+    });
+
+    test('a dark picture that is not https is dropped', () {
+      final message = withImages({
+        'image': light,
+        'imageDark': 'http://cdn.example.com/dark.jpg',
+      });
+      expect(message.imageDarkUrl, isNull);
+      expect(message.imageUrlFor(isDarkMode: true), light);
+    });
+
+    test('survives a local notification payload', () {
+      final message = withImages({'image': light, 'imageDark': dark});
+      final back = HextaPushMessage.fromPayload(message.toPayload())!;
+      expect(back.imageDarkUrl, dark);
+    });
+  });
 }
