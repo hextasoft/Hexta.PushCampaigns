@@ -72,7 +72,8 @@ class HextaPushRegistrar {
     required this.language,
     required this.timeZone,
     this.onToken,
-  });
+    bool enabled = true,
+  }) : _isEnabled = enabled;
 
   /// The platform reported.
   final HextaPushPlatform platform;
@@ -85,6 +86,25 @@ class HextaPushRegistrar {
 
   /// Where the registration goes; nothing is sent when null.
   final HextaPushTokenCallback? onToken;
+
+  /// Whether registrations are sent. While false, [register] only keeps the
+  /// token and [registerIfChanged] does nothing (for example while nobody is
+  /// signed in, when the server would refuse the registration).
+  bool get isEnabled => _isEnabled;
+  bool _isEnabled;
+
+  /// Turns sending on or off. Turning it on sends the registration for the
+  /// newest token at once (returns whether it was sent); turning it off
+  /// forgets the last registration, so the next one is always sent.
+  Future<bool> setEnabled({required bool enabled}) async {
+    _isEnabled = enabled;
+    if (!enabled) {
+      _lastSent = null;
+      return false;
+    }
+    final token = _token;
+    return token == null ? false : _send(await build(token));
+  }
 
   /// The newest token seen, or null.
   String? get token => _token;
@@ -129,6 +149,7 @@ class HextaPushRegistrar {
 
   Future<bool> _send(HextaPushRegistration registration) async {
     final callback = onToken;
+    if (!_isEnabled) return false;
     if (callback == null) return false;
     try {
       await callback(registration);

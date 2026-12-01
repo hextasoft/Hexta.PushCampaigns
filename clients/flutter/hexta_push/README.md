@@ -91,6 +91,8 @@ Other calls:
 | `registerIfChanged()` | Calls `onToken` only if the language or time zone changed (the package already checks when the app comes back to the foreground and when the phone's language changes) |
 | `lastRegistration` | The registration last handed to `onToken` without an error |
 | `unregister()` | Deletes the token on sign-out (the app also calls `DELETE /devices`) |
+| `setRegistrationEnabled(enabled: false)` | Pauses registration while nobody is signed in (the token is kept, `onToken` isn't called, so nothing fails on every return to the foreground); `enabled: true` after sign-in sends it at once. Start paused with `registrationEnabled: false` in the configuration |
+| `handleNotificationPayload(payload)` | A tap the app's own notifications plugin received, given as its payload (see "Apps that already have push code") |
 | `setChannelEnabled('offers', enabled: false)` | Calls `onPreferenceChanged` |
 | `isChannelAllowedBySystem('offers')` | Android: false when the person blocked the channel or the app in system settings |
 | `openNotificationSettings()` | Opens the system notification settings for the app |
@@ -163,8 +165,19 @@ FirebaseMessaging.onMessageOpenedApp.listen((message) {
   // the app's own
 });
 // getInitialMessage() → handleOpenedMessage; local notification taps and
-// getNotificationAppLaunchDetails() → handleNotificationResponse.
+// getNotificationAppLaunchDetails() → handleNotificationResponse, or just the
+// payload: push.handleNotificationPayload(response.payload).
 ```
+
+Pass the app's own `FlutterLocalNotificationsPlugin` (the instance it initialised with its own tap handler) as
+`HextaPush(config, notifications: plugin)`: the package then creates its channels and draws campaign pushes through
+it.
+
+### The whole message on a tap
+
+`onOpen` and `onLink` cover most apps. When the app needs more (another data key, the title for its own log), give
+the configuration `onTap`: it gets the `HextaPushMessage` with every data key the server sent (`message.data`), at
+once, even while links wait for `ready()`.
 
 ## Payload contract (what the server sends)
 

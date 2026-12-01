@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:ui' show Color;
 
+import 'package:hexta_push/src/message.dart';
 import 'package:hexta_push/src/registration.dart';
 
 /// How strongly a channel's notifications interrupt the person (Android 8 and
@@ -80,6 +81,15 @@ typedef HextaPushOpenCallback =
       String? link,
     });
 
+/// Called when the person taps a campaign notification, with the whole
+/// message: its campaign id, open token, link, title, picture addresses and
+/// every data key the server sent ([HextaPushMessage.data]). Called at once,
+/// after `onOpen`, even while links are held for `ready()`. Use it when the
+/// app needs more than the link, for example to log the tap or to choose a
+/// screen from another data key.
+typedef HextaPushTapCallback =
+    FutureOr<void> Function(HextaPushMessage message);
+
 /// Called with a tapped notification's link: the app navigates to it. A link
 /// is passed as the server sent it: a link key configured on the server (such
 /// as `plan`, which the app maps to a screen), an https address, an in-app
@@ -133,6 +143,7 @@ class HextaPushConfig {
     this.onToken,
     this.onOpen,
     this.onLink,
+    this.onTap,
     this.onPreferenceChanged,
     this.isChannelEnabled,
     this.language,
@@ -144,6 +155,7 @@ class HextaPushConfig {
     this.showInForegroundOnIos = true,
     this.holdLinksUntilReady = false,
     this.appForwardsEvents = false,
+    this.registrationEnabled = true,
   });
 
   /// The channels the app offers. Created on Android at start-up.
@@ -167,6 +179,9 @@ class HextaPushConfig {
 
   /// See [HextaPushLinkCallback].
   final HextaPushLinkCallback? onLink;
+
+  /// See [HextaPushTapCallback].
+  final HextaPushTapCallback? onTap;
 
   /// See [HextaPushPreferenceCallback].
   final HextaPushPreferenceCallback? onPreferenceChanged;
@@ -211,8 +226,17 @@ class HextaPushConfig {
   /// For apps that already have push code: the package then neither listens
   /// to Firebase nor initialises the local notifications plugin, and the app
   /// forwards messages and taps to it (`handleForegroundMessage`,
-  /// `handleOpenedMessage`, `handleNotificationResponse`).
+  /// `handleOpenedMessage`, `handleNotificationResponse` or
+  /// `handleNotificationPayload`). Pass the app's own
+  /// `FlutterLocalNotificationsPlugin` to `HextaPush(notifications: …)` so
+  /// channels and drawing use the instance the app initialised.
   final bool appForwardsEvents;
+
+  /// Whether registrations go to [onToken] from the start. False while
+  /// nobody is signed in: the package still reads the token but calls
+  /// [onToken] only after `setRegistrationEnabled(true)` (after sign-in), so
+  /// it doesn't fail, and log, on every return to the foreground.
+  final bool registrationEnabled;
 
   /// The channel with [id], or null when the app has none by that id.
   HextaPushChannel? channelById(String? id) {

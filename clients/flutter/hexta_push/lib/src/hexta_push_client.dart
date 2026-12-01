@@ -32,8 +32,13 @@ import 'package:hexta_push/src/tap_router.dart';
 /// handler.
 class HextaPush {
   /// A client for [config]. Throws [HextaPushConfigException] when the
-  /// configuration is not valid. [messaging], [notifications], [fetchImage]
-  /// and [deviceInfo] replace the real ones (tests).
+  /// configuration is not valid.
+  ///
+  /// [notifications] is the app's own `FlutterLocalNotificationsPlugin`
+  /// when it has one (with [HextaPushConfig.appForwardsEvents] the app
+  /// initialises it and forwards its taps): channels are created and campaign
+  /// pushes drawn through that instance. [messaging], [fetchImage] and
+  /// [deviceInfo] replace the real ones (tests).
   HextaPush(
     this.config, {
     FirebaseMessaging? messaging,
@@ -47,6 +52,7 @@ class HextaPush {
        _router = HextaPushTapRouter(
          onOpen: config.onOpen,
          onLink: config.onLink,
+         onTap: config.onTap,
          holdLinks: config.holdLinksUntilReady,
        ) {
     _throwIfInvalid(config);
@@ -55,6 +61,7 @@ class HextaPush {
       language: currentLanguage,
       timeZone: () async => (await _deviceInfo()).timeZone,
       onToken: config.onToken,
+      enabled: config.registrationEnabled,
     );
   }
 
@@ -233,6 +240,34 @@ class HextaPush {
     if (campaign == null) return false;
     _router.route(campaign);
     return true;
+  }
+
+  /// A tap the app received from its own local notifications plugin, given
+  /// as the notification's payload (`NotificationResponse.payload`, or a
+  /// payload the app kept): the same as [handleNotificationResponse] without
+  /// building a `NotificationResponse`. Returns whether it was a campaign push
+  /// this package drew; other payloads are left to the app.
+  bool handleNotificationPayload(String? payload) {
+    final campaign = HextaPushMessage.fromPayload(payload);
+    if (campaign == null) return false;
+    _router.route(campaign);
+    return true;
+  }
+
+  /// Whether registrations are sent to [HextaPushConfig.onToken] (see
+  /// [HextaPushConfig.registrationEnabled] and [setRegistrationEnabled]).
+  bool get isRegistrationEnabled => _registrar.isEnabled;
+
+  /// Pauses or resumes registration: false after sign-out (the package keeps
+  /// the token but stops calling [HextaPushConfig.onToken], so it doesn't fail
+  /// on every return to the foreground), true after sign-in, which sends the
+  /// registration at once (fetching the token if there is none yet).
+  Future<void> setRegistrationEnabled({required bool enabled}) async {
+    if (kIsWeb) return;
+    final sent = await _registrar.setEnabled(enabled: enabled);
+    if (enabled && !sent && _registrar.token == null && _isInitialised) {
+      await refreshRegistration();
+    }
   }
 
   /// The person turned [channelId] on or off in the app: tells the app's

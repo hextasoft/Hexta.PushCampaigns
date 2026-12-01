@@ -11,11 +11,12 @@ import 'package:hexta_push/src/message.dart';
 /// and by the local notifications plugin — is handled once. Links can be held
 /// until [ready] when the app isn't able to navigate yet.
 class HextaPushTapRouter {
-  /// A router calling [onOpen] and [onLink]; links wait for [ready] when
-  /// [holdLinks] is true.
+  /// A router calling [onOpen], [onTap] and [onLink]; links wait for [ready]
+  /// when [holdLinks] is true.
   HextaPushTapRouter({
     this.onOpen,
     this.onLink,
+    this.onTap,
     bool holdLinks = false,
   }) : _isReady = !holdLinks;
 
@@ -24,6 +25,9 @@ class HextaPushTapRouter {
 
   /// See `HextaPushConfig.onLink`.
   final HextaPushLinkCallback? onLink;
+
+  /// See `HextaPushConfig.onTap`.
+  final HextaPushTapCallback? onTap;
 
   bool _isReady;
   String? _heldLink;
@@ -44,6 +48,7 @@ class HextaPushTapRouter {
       ),
       'onOpen',
     );
+    _call(() => onTap?.call(message), 'onTap');
     final link = message.link;
     if (link != null) {
       if (_isReady) {

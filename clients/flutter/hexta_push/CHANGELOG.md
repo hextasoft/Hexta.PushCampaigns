@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+- **The app's own notifications plugin.** `HextaPush(config, notifications: plugin)` is now documented for apps, not
+  only tests: with `appForwardsEvents` the package creates channels and draws campaign pushes through the instance the
+  app initialised.
+- **`handleNotificationPayload(String? payload)`.** Forwards a tap from the app's own plugin by its payload, without
+  building a `NotificationResponse`.
+- **`onTap`.** A new configuration callback that gets the whole `HextaPushMessage` (every data key in `data`) on a
+  tap, at once, even while links wait for `ready()`.
+- **Pause registration while signed out.** `registrationEnabled` in the configuration (default true) and
+  `setRegistrationEnabled(enabled: …)` / `isRegistrationEnabled`. While paused the token is kept but `onToken` isn't
+  called, so a signed-out app no longer fails and logs "onToken failed" on every return to the foreground; resuming
+  sends the registration at once. `HextaPushRegistrar` takes `enabled` and has `isEnabled` and `setEnabled`.
+- **Server side:** a registration without `timeZone` now keeps the stored one (the package already leaves it out when
+  the phone doesn't know it).
+
 ## 0.2.0
 
 - **Light and dark pictures.** A new optional data key, `imageDark`. Phones in dark mode show it; others show

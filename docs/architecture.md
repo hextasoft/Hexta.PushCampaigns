@@ -46,7 +46,7 @@ types move with their namespaces unchanged and the core type-forwards them, so n
 | Package | Contains | Depends on |
 |---|---|---|
 | `@hexta/push-campaigns-core` (`clients/core`) | HTTP shapes, `PushCampaignsClient` over `fetch`, settings and labels, the editor, audience, festival, time-zone, text and report rules, picture planning and canvas cropping, the Web Push subscribe helper | nothing |
-| `@hexta/push-campaigns` (`clients/angular`) | The Angular pages; `HttpClient` with the core's routes | the core; Angular 22, `ngx-image-cropper` (peers) |
+| `@hexta/push-campaigns` (`clients/angular`) | The Angular pages; `HttpClient` with the core's routes | the core; Angular 22 (peers); built-in cropper |
 | `@hexta/push-campaigns-react` (`clients/react`) | The React pages, components, hooks and provider; built-in cropper; no router | the core; React 18.2+ or 19 (peers) |
 
 Both UI libraries follow the HTTP contract through the core, so a rule changes in one place. `core` and `react` share

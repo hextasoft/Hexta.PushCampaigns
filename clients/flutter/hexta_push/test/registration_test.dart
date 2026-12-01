@@ -117,12 +117,67 @@ void main() {
       expect(registrar.lastSent?.token, 't1');
     });
 
+    test('while paused nothing is sent; resuming sends at once', () async {
+      final paused = HextaPushRegistrar(
+        platform: HextaPushPlatform.android,
+        language: () => language,
+        timeZone: () async => timeZone,
+        onToken: sent.add,
+        enabled: false,
+      );
+      expect(paused.isEnabled, isFalse);
+      expect(await paused.register('t1'), isFalse);
+      expect(paused.token, 't1');
+      language = 'hi-IN';
+      expect(await paused.registerIfChanged(), isFalse);
+      expect(sent, isEmpty);
+
+      expect(await paused.setEnabled(enabled: true), isTrue);
+      expect(sent.single.language, 'hi-IN');
+      expect(await paused.registerIfChanged(), isFalse);
+
+      expect(await paused.setEnabled(enabled: false), isFalse);
+      language = 'ta-IN';
+      expect(await paused.registerIfChanged(), isFalse);
+      expect(sent, hasLength(1));
+    });
+
+    test('resuming before there is a token sends nothing yet', () async {
+      final paused = HextaPushRegistrar(
+        platform: HextaPushPlatform.ios,
+        language: () => language,
+        timeZone: () async => timeZone,
+        onToken: sent.add,
+        enabled: false,
+      );
+      expect(await paused.setEnabled(enabled: true), isFalse);
+      expect(await paused.register('t2'), isTrue);
+      expect(sent.single.token, 't2');
+    });
+
     test('forget drops the token (sign-out)', () async {
       await registrar.register('t1');
       registrar.forget();
       language = 'hi-IN';
       expect(await registrar.registerIfChanged(), isFalse);
       expect(registrar.token, isNull);
+    });
+  });
+
+  group('HextaPush registration switch', () {
+    test('starts paused when the configuration says so and resumes', () async {
+      final push = HextaPush(
+        const HextaPushConfig(
+          channels: [HextaPushChannel(id: 'offers', name: 'Offers')],
+          defaultChannelId: 'offers',
+          registrationEnabled: false,
+        ),
+      );
+      expect(push.isRegistrationEnabled, isFalse);
+      await push.setRegistrationEnabled(enabled: true);
+      expect(push.isRegistrationEnabled, isTrue);
+      await push.setRegistrationEnabled(enabled: false);
+      expect(push.isRegistrationEnabled, isFalse);
     });
   });
 

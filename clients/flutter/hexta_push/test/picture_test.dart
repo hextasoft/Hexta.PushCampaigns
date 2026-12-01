@@ -173,10 +173,7 @@ void main() {
       old!.setLastModifiedSync(
         DateTime.now().subtract(const Duration(days: 2)),
       );
-      final fresh = await cache.save(
-        'https://x.example/new.jpg',
-        Uint8List(1),
-      );
+      final fresh = await cache.save('https://x.example/new.jpg', Uint8List(1));
       expect(old.existsSync(), isFalse);
       expect(fresh!.existsSync(), isTrue);
     });

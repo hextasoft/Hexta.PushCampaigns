@@ -40,12 +40,12 @@ on its own (`npm test`, `npm run build`); the core and React use tsup (ESM + `.d
   `@hexta/push-campaigns-react/styles.css` for strict Content Security Policies.
 - Confirmations: the product's `confirm` option, or a built-in native modal `<dialog>` with focus management.
 
-**Cropper: built in.** The Angular pages use `ngx-image-cropper`. For React we wrote a small cropper (a frame locked
+**Cropper: built in.** The Angular pages used `ngx-image-cropper` at first. For React we wrote a small cropper (a frame locked
 to the shape over the picture, drag, arrow keys, + and −, a labelled size slider; the result drawn at 1024 × 512 by
 the core's `cropToTarget`) instead of taking `react-easy-crop` (MIT, maintained) as a peer dependency. Reasons: no
 extra install for products; the keyboard and screen-reader behaviour is ours to keep; the crop maths sits in the core
 and is tested there; the output size is exact by construction, so the "crop came out the wrong size" path of the
-Angular picker is not needed.
+Angular picker is not needed. (1 Dec 2026: the Angular pages now use the same built-in cropper too, see question 2.)
 
 ## Consequences
 
@@ -53,14 +53,17 @@ Angular picker is not needed.
   it; their own tests (101 Angular specs, 50 React tests) and the core's 85 cover it.
 - The core is versioned with the two UI libraries (same version number), like the .NET packages (ADR 0002).
 - Publishing order: the core first, then the UI libraries (their dependency on `^0.1.0` must resolve).
-- The React demo (`clients/react/demo`, Vite, port 4300) has no pretend server; it needs the campaigns sample host,
+- The React demo (`clients/react/demo`, Vite, port 4300) now has a pretend server like the Angular demo's (question 3);
+  `?api=` still points it at the campaigns sample host,
   whose CORS now allows `http://localhost:4300` as well as 4200.
 
 ## Open questions for the owner
 
 1. Publish the three packages under the `@hexta` scope on npmjs.com (scope to reserve), or keep them as built folders
    until a product outside HextaSoft needs them?
-2. Should the Angular pages later move to the built-in cropper too (dropping the `ngx-image-cropper` peer dependency),
-   so both frameworks crop the same way?
-3. A pretend server for the React demo (sharing the Angular demo's data) so it runs without .NET: worth it?
+2. ~~Should the Angular pages later move to the built-in cropper too (dropping the `ngx-image-cropper` peer dependency),
+   so both frameworks crop the same way?~~ Done 1 Dec 2026: `PushCropperComponent` on the core's crop logic; the peer
+   dependency is gone.
+3. ~~A pretend server for the React demo (sharing the Angular demo's data) so it runs without .NET: worth it?~~ Done 1 Dec
+   2026 (`demo/src/mock-backend.ts`, given to the provider as its `fetch`).
 4. Vue or Svelte pages: on demand only, built on the core.

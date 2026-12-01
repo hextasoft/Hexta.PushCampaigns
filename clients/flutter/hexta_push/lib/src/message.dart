@@ -154,10 +154,7 @@ class HextaPushMessage {
     }
     if (decoded is! Map<String, dynamic>) return null;
     final messageId = decoded.remove(_messageIdPayloadKey);
-    return fromData(
-      decoded,
-      messageId: messageId is String ? messageId : null,
-    );
+    return fromData(decoded, messageId: messageId is String ? messageId : null);
   }
 
   /// A stable notification id: the same campaign always replaces its own

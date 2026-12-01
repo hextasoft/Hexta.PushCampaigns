@@ -138,15 +138,12 @@ void main() {
     });
 
     test('routes a tap on a notification this package drew (Android)', () {
-      final drawn = HextaPushMessage.fromData(
-        {
-          'campaignId': 'cmp_8',
-          'title': 'Fresh stock',
-          'link': 'https://example.com/a?b=1&c=2',
-          'openToken': 't8',
-        },
-        messageId: 'fcm-2',
-      )!;
+      final drawn = HextaPushMessage.fromData({
+        'campaignId': 'cmp_8',
+        'title': 'Fresh stock',
+        'link': 'https://example.com/a?b=1&c=2',
+        'openToken': 't8',
+      }, messageId: 'fcm-2')!;
       final handled = push.handleNotificationResponse(
         NotificationResponse(
           notificationResponseType:
@@ -192,6 +189,68 @@ void main() {
       expect(handled, isFalse);
     });
 
+    test('onTap gets the whole message at once, even while links wait', () {
+      final tapped = <HextaPushMessage>[];
+      final holding = HextaPush(
+        HextaPushConfig(
+          channels: const [HextaPushChannel(id: 'offers', name: 'Offers')],
+          defaultChannelId: 'offers',
+          onLink: links.add,
+          onTap: tapped.add,
+          holdLinksUntilReady: true,
+        ),
+      );
+      expect(
+        holding.handleOpenedMessage(
+          const RemoteMessage(
+            messageId: 'fcm-5',
+            data: {
+              'campaignId': 'cmp_5',
+              'title': 'Pongal offer',
+              'link': 'plan',
+              'screen': 'themes',
+            },
+          ),
+        ),
+        isTrue,
+      );
+      expect(tapped.single.campaignId, 'cmp_5');
+      expect(tapped.single.data['screen'], 'themes');
+      expect(links, isEmpty);
+      holding.ready();
+      expect(links, ['plan']);
+    });
+
+    test('handleNotificationPayload routes a payload the app forwards', () {
+      final drawn = HextaPushMessage.fromData({
+        'campaignId': 'cmp_6',
+        'title': 'Pongal offer',
+        'link': 'plan',
+        'openToken': 't6',
+      }, messageId: 'fcm-6')!;
+      expect(push.handleNotificationPayload(drawn.toPayload()), isTrue);
+      expect(opened, ['cmp_6 t6 plan']);
+      expect(links, ['plan']);
+      expect(push.handleNotificationPayload(drawn.toPayload()), isTrue);
+      expect(opened, hasLength(1));
+      expect(push.handleNotificationPayload('{"orderId":"1008"}'), isFalse);
+      expect(push.handleNotificationPayload(null), isFalse);
+    });
+
+    test("works through the app's own notifications plugin", () async {
+      final appPlugin = _AppNotifications();
+      final client = HextaPush(
+        const HextaPushConfig(
+          channels: [HextaPushChannel(id: 'offers', name: 'Offers')],
+          defaultChannelId: 'offers',
+          appForwardsEvents: true,
+        ),
+        notifications: appPlugin,
+      );
+      expect(await client.isChannelAllowedBySystem('offers'), isNull);
+      expect(appPlugin.resolved, 1);
+    });
+
     test('setChannelEnabled tells the app and refuses unknown channels', () {
       final changes = <String>[];
       final client = HextaPush(
@@ -211,4 +270,18 @@ void main() {
       );
     });
   });
+}
+
+/// The app's own plugin instance; counts the calls the package makes on it.
+class _AppNotifications extends Fake
+    implements FlutterLocalNotificationsPlugin {
+  int resolved = 0;
+
+  @override
+  T? resolvePlatformSpecificImplementation<
+    T extends FlutterLocalNotificationsPlatform
+  >() {
+    resolved++;
+    return null;
+  }
 }
