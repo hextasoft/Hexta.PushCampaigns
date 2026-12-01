@@ -22,8 +22,8 @@ them and maps its own colours onto them.
 Until it is published, build it and install the folder:
 
 ```bash
-cd clients/core && npm ci && npm run build      # the shared core first
-cd ../angular
+cd clients && npm ci && npm run build -w core   # the shared core first (npm workspace)
+cd angular
 npm ci
 npx ng build push-campaigns          # → dist/push-campaigns
 # in the product:
@@ -209,7 +209,7 @@ form.
 ## Demo and tests
 
 ```bash
-cd clients/core && npm ci && cd ../angular   # npm start / test / build build the core first
+cd clients && npm ci && cd angular   # npm start / test / build build the core first
 npm ci
 npx ng serve demo                 # pretend server in the browser: projects/demo/src/app/mock-backend.ts
 npx ng test push-campaigns --watch=false

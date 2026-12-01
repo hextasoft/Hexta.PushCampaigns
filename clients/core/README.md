@@ -19,9 +19,9 @@ A product with another framework (Vue, Svelte, plain TypeScript) can build its o
 Until it is published, build it and install the folder:
 
 ```bash
-cd clients/core
+cd clients                        # npm workspace: core and react
 npm ci
-npm run build                     # → dist/index.js and dist/index.d.ts
+npm run build -w core             # → core/dist/index.js and index.d.ts
 # in the product:
 npm install ../path/to/clients/core
 ```
@@ -103,9 +103,10 @@ sends `PUT /devices` with `platform: 'browser'`, the browser's language and its 
 ## Build and test
 
 ```bash
-npm ci
-npm test            # Vitest (jsdom)
-npm run build       # tsup → dist (ESM + .d.ts)
+cd clients && npm ci          # once, for the workspace
+cd core
+npm test                      # Vitest (jsdom)
+npm run build                 # tsup → dist (ESM + .d.ts)
 ```
 
 ## Licence

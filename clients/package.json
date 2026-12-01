@@ -1,0 +1,10 @@
+{
+  "name": "hexta-push-campaigns-clients",
+  "private": true,
+  "description": "npm workspace for the framework-free core and the React pages (the Angular workspace in angular/ is separate).",
+  "workspaces": ["core", "react"],
+  "scripts": {
+    "build": "npm run build -w core && npm run build -w react",
+    "test": "npm test -w core && npm test -w react"
+  }
+}

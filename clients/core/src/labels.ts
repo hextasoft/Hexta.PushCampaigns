@@ -132,6 +132,7 @@ export const DEFAULT_PUSH_CAMPAIGN_LABELS = {
   cropWrongSize: 'The crop came out {width} × {height}; it must be {targetWidth} × {targetHeight}.',
   cropFailed: 'This picture could not be opened for cropping. Try another JPG, PNG or WebP file.',
   cropWait: 'Please wait for the cropper to finish.',
+  cropSize: 'Frame size',
   imageNotImage: 'Choose a JPG, PNG or WebP picture.',
   imageUnreadable: 'That picture could not be read. Try another file.',
   imageUploadFailed: 'The picture could not be uploaded. Please try again.',
