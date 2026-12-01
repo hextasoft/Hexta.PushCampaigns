@@ -7,7 +7,8 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.FileProviders;
 
 // A runnable host for the campaign packages: the endpoints, the Entity Framework Core store on SQLite, local picture
-// storage, ~20 seeded people across languages and time zones, and a push provider that only logs (no keys needed).
+// storage, ~20 seeded people across languages and time zones, a push provider that only logs (no keys needed) or
+// Firebase, and Web Push for browsers.
 // See README.md. Development only: the sign-in below lets anyone act as anyone.
 
 var builder = WebApplication.CreateBuilder(args);
@@ -48,6 +49,11 @@ else
     push.AddProvider<LoggingPushProvider>();
 }
 
+// Browsers through Web Push next to it (ADR 0015): phones and anything that names no provider go to the default one,
+// browsers to Campaigns:Providers:Browser. VAPID keys: see SampleWebPush.
+builder.Services.Configure<PushCampaignsOptions>(x => x.DefaultProvider ??= string.IsNullOrWhiteSpace(credentialFile) ? "Logging" : "Firebase");
+push.AddSampleWebPush(builder);
+
 push.AddCampaigns(builder.Configuration.GetSection(CampaignOptions.SectionName))
     .AddAudienceSource<SampleAudience>()
     .AddEntityFrameworkStore<SampleDb>()
@@ -65,6 +71,10 @@ await using (var scope = app.Services.CreateAsyncScope())
 
 app.UseCors();
 Directory.CreateDirectory(imageFolder);
+
+// The browser page (index.html) and its service worker (sw.js), for subscribing this browser to Web Push.
+app.UseDefaultFiles();
+app.UseStaticFiles();
 app.UseStaticFiles(new StaticFileOptions { FileProvider = new PhysicalFileProvider(imageFolder), RequestPath = "/push-images" });
 app.UseAuthentication();
 app.UseAuthorization();
@@ -72,8 +82,10 @@ app.UseAuthorization();
 // The platform's editor (the person is the platform admin) and a shop's editor (the person owns shop-1).
 app.MapPushCampaigns("/api/push", PushSenderKind.Platform);
 app.MapPushCampaigns("/api/shop/push", PushSenderKind.Tenant);
-app.MapGet("/", () => Results.Text(
-    "Hexta.PushCampaigns sample. Platform editor: /api/push, shop editor: /api/shop/push. See README.md.",
-    "text/plain"));
+
+// The page needs the public key to subscribe (applicationServerKey); it is public by design.
+app.MapGet("/sample/vapid-public-key", (IConfiguration configuration) =>
+    Results.Ok(new { publicKey = configuration["PushCampaigns:WebPush:PublicKey"] }));
+app.MapGet("/sample/people", () => Results.Ok(SampleData.People.Select(x => new { id = x.Id, name = x.Name })));
 
 await app.RunAsync();

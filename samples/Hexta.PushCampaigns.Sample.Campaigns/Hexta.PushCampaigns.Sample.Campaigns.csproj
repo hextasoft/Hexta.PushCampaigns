@@ -10,6 +10,7 @@
     <ProjectReference Include="..\..\src\Hexta.PushCampaigns.EntityFrameworkCore\Hexta.PushCampaigns.EntityFrameworkCore.csproj" />
     <ProjectReference Include="..\..\src\Hexta.PushCampaigns.Firebase\Hexta.PushCampaigns.Firebase.csproj" />
     <ProjectReference Include="..\..\src\Hexta.PushCampaigns.Images.SkiaSharp\Hexta.PushCampaigns.Images.SkiaSharp.csproj" />
+    <ProjectReference Include="..\..\src\Hexta.PushCampaigns.WebPush\Hexta.PushCampaigns.WebPush.csproj" />
   </ItemGroup>
 
   <ItemGroup>
