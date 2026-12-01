@@ -842,3 +842,112 @@ All 23 core types shipped as proposed, with these changes:
   harmless.
 - **Metrics** are recorded only when the container has an `IMeterFactory` (for example after `services.AddMetrics()`
   or in any ASP.NET Core / generic host app); tracing works whenever a listener is attached.
+
+## 10. Campaigns package (phase 5, 1 Dec 2026)
+
+Package `Hexta.PushCampaigns.Campaigns`, namespace `Hexta.PushCampaigns.Campaigns`. Spec:
+[campaigns-design.md](campaigns-design.md), decision record [ADR 0011](adr/0011-campaign-engine-in-the-package.md).
+Depends on the core package only (no provider, no EF Core, no ASP.NET Core).
+
+### Registration
+
+```csharp
+builder.Services.AddPushCampaigns(configuration.GetSection("PushCampaigns"))
+    .AddFirebase(configuration.GetSection("PushCampaigns:Firebase"))
+    .AddCampaigns(configuration.GetSection("PushCampaigns:Campaigns"))   // or .AddCampaigns(o => ...)
+    .AddAudienceSource<MyAudienceSource>()                               // the product's adapter
+    .AddInMemoryCampaignStore();                                         // tests and samples; EF Core store in phase 7
+```
+
+`AddCampaigns` binds `CampaignOptions`, validates them at start-up (`ValidateOnStart`) and registers the services
+below as singletons. `AddAudienceSource<T>` registers the adapter (scoped, so it may use a DbContext).
+`AddCampaignStore<T>` registers any `IPushCampaignStore`.
+
+### Configuration: `CampaignOptions` (section `PushCampaigns:Campaigns`)
+
+| Property | Type | Default | Rule |
+|---|---|---|---|
+| `TimeZone` | string | `"Asia/Kolkata"` | an IANA or Windows id the machine knows |
+| `QuietHours.From` / `.To` | string `HH:mm` | `"21:00"` / `"09:00"` | both empty = no quiet hours; may cross midnight |
+| `WeeklyCap` | int | 2 | 1–50: campaign pushes per person per 7 days, all senders |
+| `DefaultLanguage` | string | `"en"` | must be one of `Languages` |
+| `Languages` | list of `{ Code, Name }` | English only | codes unique |
+| `Image.MaxBytes` / `.AspectRatio` | long / string | 1 MiB / `"2:1"` | 1 KiB–5 MiB; `W:H` |
+| `Text.TitleMax` / `.BodyMax` | int | 65 / 240 | 10–200 / 20–1,000 |
+| `Channel.AndroidChannelId` / `.AndroidChannelName` | string | `"offers"` / `"Offers and tips"` | not empty |
+| `Senders.Platform` / `.Tenant` | `SenderOptions` | see below | at least one enabled |
+| `Dimensions` | list of `DimensionOptions` | none | keys unique |
+| `Links` | list of `{ Key, Label, Path }` | none | keys unique, path starts with `/` |
+| `FestivalCalendar.Enabled` / `.Source` | bool / string | true / `"BuiltInIndia"` | known source |
+| `Retention.ResultsDays` | int | 365 | 7–3,650 |
+| `Storage.Schema` / `.TablePrefix` | string | `"push"` / `"Push"` | identifiers (used by the EF Core store) |
+| `SendChunkSize` | int | 1,000 | 1–10,000 devices per send call |
+
+`SenderOptions`: `Enabled` (bool), `Policy` (authorization policy name for the endpoints package), `Devices`
+(`PushDeviceKind` list), `WeeklyCapPerTenant` (int?, tenant only), `RequireOptIn` (bool). Defaults: Platform —
+enabled, `"PlatformAdmin"`, Android + Ios + Browser, no opt-in needed; Tenant — enabled, `"TenantAdmin"`, Browser,
+3 a week per tenant, opt-in required.
+
+`DimensionOptions`: `Key`, `Label`, `Type` (`DimensionType`: `MultiSelect`, `Choice`, `DaysAgo`, `Language`,
+`Device`), `Options` (inline values) **or** a named source written as a plain string in configuration
+(`"Options": "IndianStates"` or `"FromProduct"`; bound to `OptionsSource`), `Senders` (which sender kinds may use it;
+empty = both).
+
+### Product adapter
+
+```csharp
+public interface IPushAudienceSource
+{
+    IAsyncEnumerable<PushRecipient> GetRecipientsAsync(PushSender sender, CancellationToken cancellationToken);
+    Task<IReadOnlyList<PushOption>> GetOptionsAsync(string dimensionKey, PushSender sender, CancellationToken cancellationToken);
+}
+public sealed record PushRecipient(string RecipientId, string? TenantId, string? Language,
+    IReadOnlyDictionary<string, string?> Facts);
+public sealed record PushOption(string Value, string Label);
+```
+
+Changed from campaigns-design.md §3: recipients are an `IAsyncEnumerable`, not an `IQueryable`, because the engine
+filters on `Facts` in memory and a store-neutral package can't translate those filters to SQL. The product narrows
+the set first (tenant, active, not deleted); the engine applies the campaign's conditions. A tenant sender only ever
+gets recipients whose `TenantId` equals its own, whatever the adapter returns.
+
+### Model
+
+- `PushSenderKind` { `Platform`, `Tenant` }; `PushSender(Kind, TenantId, UserId)` with `Platform(userId)` and
+  `Tenant(tenantId, userId)` factories. `UserId` is the person using the editor (their devices get test sends).
+- `PushDeviceKind` { `Android`, `Ios`, `Browser` }.
+- `AudienceScope(Kind, TenantId)`: whose devices and preferences — the product's users (`Platform`, no tenant) or one
+  tenant's customers (`Tenant`, tenant id). `AudienceScope.For(sender)`.
+- `PushDevice(Scope, RecipientId, Token, Kind, Language, RegisteredAt)`.
+- `PushPreference(Scope, RecipientId, OffersEnabled, Language)` — `OffersEnabled` null means "not chosen": allowed for
+  senders without `RequireOptIn`, refused for those with it.
+- `AudienceCondition(DimensionKey, Values, Comparison, Days)` with `DaysComparison` { `WithinLast`, `NotWithinLast` }
+  for `DaysAgo` dimensions (the fact is an ISO 8601 date or date-time; a missing fact never matches `WithinLast` and
+  always matches `NotWithinLast`). All conditions must match (AND); values within one condition are OR.
+- `CampaignContent(Language, Title, Body, ImageUrl, Link)`.
+- `PushCampaign` (sealed record): `Id`, `Sender`, `Name`, `Contents`, `Audience`, `Status` (`CampaignStatus`:
+  `Draft`, `Scheduled`, `Sending`, `Sent`, `Cancelled`), `ScheduledFor`, `NotBefore` (set when quiet hours defer it),
+  `CreatedAt`, `SentAt`.
+- `CampaignRecipientResult(CampaignId, RecipientId, Outcome, SkipReason, Error, At)` with `RecipientOutcome`
+  { `Sent`, `Failed`, `Skipped` } and `SkipReason` { `OptedOut`, `NotOptedIn`, `WeeklyCap`, `TenantCap`, `NoDevice` }.
+- `CampaignEvent(CampaignId, RecipientId, Kind, Action, At)` with `CampaignEventKind` { `Opened`, `Action` }.
+- `CampaignSummary(Sent, Failed, Skipped by reason, Opened, Actions)`; `AudienceEstimate(People, Devices)`.
+
+### Storage
+
+`IPushCampaignStore` — campaigns (save, get, list by sender, due), devices (upsert, remove, get by scope and
+recipients), preferences (get, set), send history (sent counts since a time, per recipient and per tenant), results
+and events. `InMemoryPushCampaignStore` implements it (thread-safe) for tests and samples.
+
+### Services
+
+- `IPushCampaignService`: `EstimateAsync(sender, audience)`, `CreateDraftAsync`, `UpdateDraftAsync`,
+  `ScheduleAsync(id, when)` (`null` = now), `CancelAsync`, `GetAsync`, `ListAsync`, `TestSendAsync(campaign)`,
+  `GetSummaryAsync`. Content is checked against the configuration (default language present, lengths, https image,
+  link rules); problems come back as `CampaignValidationException` with all messages.
+- `IPushCampaignDispatcher.DispatchDueAsync()`: sends every campaign whose time has come, unless the sender's local
+  time is inside quiet hours (then `NotBefore` moves to the end of the window), and returns a `DispatchReport`.
+  Hosting (a timer or background service) belongs to the endpoints package.
+- `IPushAudienceRegistry`: `RegisterDeviceAsync`, `RemoveDeviceAsync`, `SetPreferenceAsync`, `GetPreferenceAsync`.
+- `IPushCampaignEvents`: `ReportOpenedAsync`, `ReportActionAsync`.
+- `IFestivalCalendar.Upcoming(from, days)` and the built-in data `IndianStates.All`, `IndiaFestivals.All`.
