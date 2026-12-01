@@ -51,11 +51,20 @@ public sealed class CampaignOptions
     /// <summary>Database names, used by a storage package.</summary>
     public StorageOptions Storage { get; set; } = new();
 
-    /// <summary>Devices per send call when a campaign goes out. 1 to 10,000; default 1,000.</summary>
+    /// <summary>
+    /// Recipients per chunk when a campaign goes out: their results are recorded and the dispatcher's hold renewed
+    /// after each chunk. 1 to 10,000; default 1,000.
+    /// </summary>
     public int SendChunkSize { get; set; } = 1_000;
 
+    /// <summary>The HTTP endpoints and open tokens.</summary>
+    public EndpointOptions Endpoints { get; set; } = new();
+
+    /// <summary>Background sending.</summary>
+    public DispatcherOptions Dispatcher { get; set; } = new();
+
     /// <summary>The languages in effect: <see cref="Languages"/>, or English alone when none are configured.</summary>
-    internal IReadOnlyList<LanguageOptions> EffectiveLanguages =>
+    public IReadOnlyList<LanguageOptions> EffectiveLanguages =>
         Languages.Count > 0 ? [.. Languages] : [new LanguageOptions { Code = "en", Name = "English" }];
 }
 
@@ -132,7 +141,9 @@ public sealed class SendersOptions
     public SenderOptions For(PushSenderKind kind) => kind == PushSenderKind.Tenant ? Tenant : Platform;
 
     /// <summary>The device kinds in effect for a sender: its <see cref="SenderOptions.Devices"/>, or the default.</summary>
-    internal IReadOnlyList<PushDeviceKind> DevicesFor(PushSenderKind kind)
+    /// <param name="kind">The kind of sender.</param>
+    /// <returns>The device kinds it reaches.</returns>
+    public IReadOnlyList<PushDeviceKind> DevicesFor(PushSenderKind kind)
     {
         var configured = For(kind).Devices;
         if (configured.Count > 0)
@@ -269,4 +280,38 @@ public sealed class StorageOptions
 
     /// <summary>The prefix of every table name. Default "Push".</summary>
     public string TablePrefix { get; set; } = "Push";
+}
+
+/// <summary>Settings for the HTTP endpoints and the open reports from apps.</summary>
+public sealed class EndpointOptions
+{
+    /// <summary>
+    /// The authorization policy for the device, preference and action routes. Empty means any signed-in user.
+    /// </summary>
+    public string? DevicePolicy { get; set; }
+
+    /// <summary>
+    /// The secret that signs the open token in every campaign push (HMAC-SHA256), so an app can report an open
+    /// before sign-in finishes. At least 32 characters; keep it in a secret store, never in the repository. It is
+    /// never logged. Changing it makes tokens already sent unusable.
+    /// </summary>
+    public string? OpenTokenKey { get; set; }
+
+    /// <summary>How long an open token is accepted after the push is sent, in days. 1 to 365; default 30.</summary>
+    public int OpenTokenDays { get; set; } = 30;
+}
+
+/// <summary>How campaigns are sent in the background.</summary>
+public sealed class DispatcherOptions
+{
+    /// <summary>
+    /// Seconds between dispatcher runs, for the hosted service of the endpoints package. 5 to 3,600; default 60.
+    /// </summary>
+    public int IntervalSeconds { get; set; } = 60;
+
+    /// <summary>
+    /// Seconds a dispatcher run holds a campaign it is sending, renewed after every chunk. When a run stops (a
+    /// restart or crash), another run resumes the campaign after this time. 60 to 7,200; default 600.
+    /// </summary>
+    public int LeaseSeconds { get; set; } = 600;
 }

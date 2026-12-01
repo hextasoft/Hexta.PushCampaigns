@@ -55,14 +55,38 @@ public sealed class CapTests
     }
 
     [Fact]
-    public async Task Cap_counts_across_senders()
+    public async Task Cap_counts_across_tenants_for_tenant_customers()
     {
         var harness = new Harness();
         await harness.AddAsync("c1", ShopA, offers: true);
         await harness.SeedSentAsync(PushSender.Tenant(ShopB), Noon.AddDays(-1), "c1");
-        await harness.SeedSentAsync(Platform, Noon.AddDays(-1), "c1");
+        await harness.SeedSentAsync(TenantA, Noon.AddDays(-2), "c1");
 
         Assert.Equal(SkipReason.WeeklyCap, (await SendOneAsync(harness, TenantA, "c1")).SkipReason);
+    }
+
+    [Fact]
+    public async Task Platform_sends_never_count_for_tenant_customers_with_the_same_id()
+    {
+        var harness = new Harness();
+        await harness.AddAsync("same", ShopA, offers: true);
+        await harness.SeedSentAsync(Platform, Noon.AddDays(-1), "same");
+        await harness.SeedSentAsync(Platform, Noon.AddDays(-2), "same");
+
+        Assert.Equal(RecipientOutcome.Sent, (await SendOneAsync(harness, TenantA, "same")).Outcome);
+    }
+
+    [Fact]
+    public async Task Tenant_sends_never_count_for_platform_users_with_the_same_id()
+    {
+        var harness = new Harness();
+        await harness.AddAsync("same");
+        await harness.SeedSentAsync(TenantA, Noon.AddDays(-1), "same");
+        await harness.SeedSentAsync(PushSender.Tenant(ShopB), Noon.AddDays(-2), "same");
+
+        Assert.Equal(RecipientOutcome.Sent, (await SendOneAsync(harness, Platform, "same")).Outcome);
+        Assert.Equal(1, (await harness.Store.CountSentSinceAsync(PushSenderKind.Platform, ["same"], Noon.AddDays(-7), null, Ct))["same"]);
+        Assert.Equal(2, (await harness.Store.CountSentSinceAsync(PushSenderKind.Tenant, ["same"], Noon.AddDays(-7), null, Ct))["same"]);
     }
 
     [Fact]
@@ -70,12 +94,11 @@ public sealed class CapTests
     {
         var harness = new Harness();
         await harness.AddAsync("u1");
-        var earlier = Guid.NewGuid();
         await harness.Store.AddResultsAsync(
         [
-            new(earlier, "u1", RecipientOutcome.Failed, null, "x", Noon.AddHours(-1)),
-            new(earlier, "u1", RecipientOutcome.Skipped, SkipReason.NoDevice, null, Noon.AddHours(-1)),
-            new(earlier, "u1", RecipientOutcome.Skipped, SkipReason.WeeklyCap, null, Noon.AddHours(-1)),
+            new(Guid.NewGuid(), "u1", RecipientOutcome.Failed, null, "x", Noon.AddHours(-1)),
+            new(Guid.NewGuid(), "u1", RecipientOutcome.Skipped, SkipReason.NoDevice, null, Noon.AddHours(-1)),
+            new(Guid.NewGuid(), "u1", RecipientOutcome.Skipped, SkipReason.WeeklyCap, null, Noon.AddHours(-1)),
         ],
         Ct);
 
@@ -140,6 +163,6 @@ public sealed class CapTests
         await harness.AddAsync("u2");
         await harness.SeedSentAsync(Platform, Noon.AddDays(-1), "u1", "u1");
 
-        Assert.Equal(new AudienceEstimate(1, 1), await harness.Service.EstimateAsync(Platform, [], Ct));
+        Assert.Equal(new AudienceEstimate(1, 1, 0, 1), await harness.Service.EstimateAsync(Platform, [], Ct));
     }
 }

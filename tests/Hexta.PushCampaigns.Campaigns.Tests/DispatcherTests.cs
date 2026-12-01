@@ -77,7 +77,7 @@ public sealed class DispatcherTests
     }
 
     [Fact]
-    public async Task Devices_go_in_chunks()
+    public async Task Recipients_go_in_chunks_and_each_gets_their_own_notification()
     {
         var harness = new Harness(x => x.SendChunkSize = 2);
         for (var index = 0; index < 5; index++)
@@ -88,42 +88,260 @@ public sealed class DispatcherTests
         await harness.ScheduleNowAsync(Platform);
         await harness.Dispatcher.DispatchDueAsync(Ct);
 
-        Assert.Equal([2, 2, 1], harness.Push.Sent.Select(x => FakePushService.Tokens0(x).Count));
+        Assert.Equal([2, 2, 1], harness.Push.BatchSizes);
+        Assert.All(harness.Push.Sent, x => Assert.Single(FakePushService.Tokens0(x)));
     }
 
     [Fact]
-    public async Task Notification_carries_campaign_id_channel_picture_and_link()
+    public async Task Batches_stay_within_the_delivery_limit()
+    {
+        var harness = new Harness(x => x.SendChunkSize = 10, maxNotificationsPerBatch: 3);
+        for (var index = 0; index < 7; index++)
+        {
+            await harness.AddAsync($"u{index}");
+        }
+
+        await harness.ScheduleNowAsync(Platform);
+        await harness.Dispatcher.DispatchDueAsync(Ct);
+
+        Assert.Equal([3, 3, 1], harness.Push.BatchSizes);
+    }
+
+    [Fact]
+    public async Task Android_is_data_only_with_every_key_high_priority_and_the_campaign_as_collapse_key()
     {
         var harness = new Harness();
         await harness.AddAsync("u1");
         var picture = new Uri("https://cdn.example.com/diwali.png");
-        var campaign = await harness.ScheduleNowAsync(Platform, contents: [new CampaignContent("en", "Diwali", "Offer", picture, "/business/plan")]);
+        var campaign = await harness.ScheduleNowAsync(Platform, contents: [new CampaignContent("en", "Diwali", "Offer", picture, "Plan")]);
 
         await harness.Dispatcher.DispatchDueAsync(Ct);
 
         var sent = Assert.Single(harness.Push.Sent);
-        Assert.Equal(campaign.Id.ToString("D"), sent.Data[CampaignDataKeys.CampaignId]);
-        Assert.Equal("/business/plan", sent.Data[CampaignDataKeys.Path]);
-        Assert.False(sent.Data.ContainsKey(CampaignDataKeys.Test));
+        var id = campaign.Id.ToString("D");
+        Assert.Null(sent.Title);
+        Assert.Null(sent.Body);
+        Assert.Null(sent.ImageUrl);
         Assert.Null(sent.Link);
-        Assert.Equal(picture, sent.ImageUrl);
-        Assert.Equal("offers", sent.Android!.ChannelId);
-        Assert.True(sent.Apple!.MutableContent);
+        Assert.Equal(PushPriority.High, sent.Priority);
+        Assert.Equal(id, sent.CollapseKey);
+        Assert.Equal(
+            ["body", "campaignId", "channel", "image", "link", "openToken", "title"],
+            sent.Data.Keys.Order(StringComparer.Ordinal));
+        Assert.Equal(id, sent.Data[CampaignDataKeys.CampaignId]);
+        Assert.Equal("Diwali", sent.Data[CampaignDataKeys.Title]);
+        Assert.Equal("Offer", sent.Data[CampaignDataKeys.Body]);
+        Assert.Equal(picture.AbsoluteUri, sent.Data[CampaignDataKeys.Image]);
+        Assert.Equal("plan", sent.Data[CampaignDataKeys.Link]);
+        Assert.Equal("offers", sent.Data[CampaignDataKeys.Channel]);
     }
 
     [Fact]
-    public async Task Https_link_goes_in_link_and_no_picture_needs_no_apple_options()
+    public async Task Iphone_gets_an_alert_with_the_same_keys_and_mutable_content_for_a_picture()
     {
         var harness = new Harness();
-        await harness.AddAsync("u1");
-        await harness.ScheduleNowAsync(Platform, contents: [new CampaignContent("en", "Read", "Our blog", null, "https://example.com/blog")]);
+        await harness.AddAsync("u1", devices: [PushDeviceKind.Ios]);
+        await harness.AddAsync("u2", devices: [PushDeviceKind.Ios]);
+        var picture = new Uri("https://cdn.example.com/diwali.png");
+        var withPicture = await harness.ScheduleNowAsync(Platform, contents: [new CampaignContent("en", "Diwali", "Offer", picture, "https://example.com/blog")]);
+        await harness.Dispatcher.DispatchDueAsync(Ct);
+
+        var sent = harness.Push.To("u1-Ios-0");
+        Assert.Equal(("Diwali", "Offer", picture), (sent.Title, sent.Body, sent.ImageUrl));
+        Assert.True(sent.Apple!.MutableContent);
+        Assert.Null(sent.Link);
+        Assert.Equal("https://example.com/blog", sent.Data[CampaignDataKeys.Link]);
+        Assert.Equal(withPicture.Id.ToString("D"), sent.Data[CampaignDataKeys.CampaignId]);
+        Assert.Null(sent.Priority);
+        Assert.Null(sent.CollapseKey);
+        Assert.True(sent.Data.ContainsKey(CampaignDataKeys.OpenToken));
+    }
+
+    [Fact]
+    public async Task No_picture_needs_no_apple_options_and_no_link_leaves_the_key_out()
+    {
+        var harness = new Harness();
+        await harness.AddAsync("u1", devices: [PushDeviceKind.Ios]);
+        await harness.ScheduleNowAsync(Platform);
 
         await harness.Dispatcher.DispatchDueAsync(Ct);
 
         var sent = Assert.Single(harness.Push.Sent);
-        Assert.Equal(new Uri("https://example.com/blog"), sent.Link);
-        Assert.False(sent.Data.ContainsKey(CampaignDataKeys.Path));
         Assert.Null(sent.Apple);
+        Assert.False(sent.Data.ContainsKey(CampaignDataKeys.Link));
+        Assert.False(sent.Data.ContainsKey(CampaignDataKeys.Image));
+    }
+
+    [Fact]
+    public async Task One_person_with_three_kinds_of_device_gets_one_notification_per_kind()
+    {
+        var harness = new Harness();
+        await harness.AddAsync("u1", devices: [PushDeviceKind.Android, PushDeviceKind.Android, PushDeviceKind.Ios, PushDeviceKind.Browser]);
+        await harness.ScheduleNowAsync(Platform);
+
+        await harness.Dispatcher.DispatchDueAsync(Ct);
+
+        Assert.Equal(3, harness.Push.Sent.Count);
+        Assert.Equal(2, FakePushService.Tokens0(harness.Push.To("u1-Android-0")).Count);
+        var browser = harness.Push.To("u1-Browser-3");
+        Assert.Equal("Diwali offer", browser.Title);
+        Assert.Null(browser.Apple);
+        Assert.Equal(
+            harness.Push.To("u1-Ios-2").Data[CampaignDataKeys.OpenToken],
+            browser.Data[CampaignDataKeys.OpenToken]);
+    }
+
+    [Fact]
+    public async Task Open_token_reports_the_open_once_and_only_for_its_campaign()
+    {
+        var harness = new Harness();
+        await harness.AddAsync("u1");
+        var campaign = await harness.ScheduleNowAsync(Platform);
+        await harness.Dispatcher.DispatchDueAsync(Ct);
+        var token = Assert.Single(harness.Push.Sent).Data[CampaignDataKeys.OpenToken];
+
+        Assert.False(await harness.Events.ReportOpenedByTokenAsync(token, Guid.NewGuid(), Ct));
+        Assert.False(await harness.Events.ReportOpenedByTokenAsync(token[..^2] + "AA", null, Ct));
+        Assert.False(await harness.Events.ReportOpenedByTokenAsync("not-a-token", null, Ct));
+        Assert.True(await harness.Events.ReportOpenedByTokenAsync(token, campaign.Id, Ct));
+
+        var opened = Assert.Single(await harness.Store.GetEventsAsync(campaign.Id, Ct));
+        Assert.Equal(("u1", CampaignEventKind.Opened), (opened.RecipientId, opened.Kind));
+    }
+
+    [Fact]
+    public async Task Open_token_expires_and_needs_the_same_key()
+    {
+        var harness = new Harness(x => x.Endpoints.OpenTokenDays = 2);
+        await harness.AddAsync("u1");
+        await harness.ScheduleNowAsync(Platform);
+        await harness.Dispatcher.DispatchDueAsync(Ct);
+        var token = Assert.Single(harness.Push.Sent).Data[CampaignDataKeys.OpenToken];
+
+        var otherKey = new Harness(x => x.Endpoints.OpenTokenKey = new string('k', 40));
+        Assert.False(otherKey.Engine.OpenTokens.TryRead(token, Noon, out _, out _));
+
+        harness.Time.Advance(TimeSpan.FromDays(2) + TimeSpan.FromSeconds(1));
+        Assert.False(await harness.Events.ReportOpenedByTokenAsync(token, null, Ct));
+    }
+
+    [Fact]
+    public async Task Abandoned_send_is_resumed_without_duplicates()
+    {
+        var harness = new Harness(x => x.SendChunkSize = 2);
+        for (var index = 0; index < 5; index++)
+        {
+            await harness.AddAsync($"u{index}");
+        }
+
+        await harness.AddAsync("no", offers: false);
+        var campaign = await harness.ScheduleNowAsync(Platform);
+
+        // A dispatcher took it, recorded two people and the skip, then stopped (no renewal, no completion).
+        Assert.True(await harness.Store.TryLeaseAsync(campaign.Id, Guid.NewGuid(), Noon, Noon.AddMinutes(10), Ct));
+        await harness.Store.AddResultsAsync(
+        [
+            new(campaign.Id, "u0", RecipientOutcome.Sent, null, null, Noon),
+            new(campaign.Id, "u1", RecipientOutcome.Sent, null, null, Noon),
+            new(campaign.Id, "no", RecipientOutcome.Skipped, SkipReason.OptedOut, null, Noon),
+        ],
+        Ct);
+
+        // While the lease holds, nobody else sends it.
+        harness.Time.Advance(TimeSpan.FromMinutes(5));
+        Assert.Empty((await harness.Dispatcher.DispatchDueAsync(Ct)).Sent);
+        Assert.Empty(harness.Push.Sent);
+
+        harness.Time.Advance(TimeSpan.FromMinutes(6));
+        var report = await harness.Dispatcher.DispatchDueAsync(Ct);
+
+        Assert.Equal(["u2-Android-0", "u3-Android-0", "u4-Android-0"], harness.Push.Tokens.Order());
+        Assert.Equal(5, Assert.Single(report.Sent).Summary.Sent);
+        Assert.Equal(6, (await harness.Store.GetResultsAsync(campaign.Id, Ct)).Count);
+        var stored = await harness.Store.GetCampaignAsync(campaign.Id, Ct);
+        Assert.Equal((CampaignStatus.Sent, (DateTimeOffset?)null), (stored!.Status, stored.LockedUntil));
+    }
+
+    [Fact]
+    public async Task Lease_is_renewed_after_every_chunk()
+    {
+        var harness = new Harness(x => x.SendChunkSize = 1);
+        await harness.AddAsync("u1");
+        await harness.AddAsync("u2");
+        var campaign = await harness.ScheduleNowAsync(Platform);
+        var until = new List<DateTimeOffset?>();
+        harness.Push.Handler = _ =>
+        {
+            until.Add(harness.Store.GetCampaignAsync(campaign.Id, Ct).Result!.LockedUntil);
+            harness.Time.Advance(TimeSpan.FromMinutes(1));
+            return null;
+        };
+
+        await harness.Dispatcher.DispatchDueAsync(Ct);
+
+        Assert.Equal([Noon.AddMinutes(10), Noon.AddMinutes(11)], until);
+    }
+
+    [Fact]
+    public async Task Cancelling_while_sending_stops_after_the_current_chunk()
+    {
+        var harness = new Harness(x => x.SendChunkSize = 2);
+        for (var index = 0; index < 6; index++)
+        {
+            await harness.AddAsync($"u{index}");
+        }
+
+        var campaign = await harness.ScheduleNowAsync(Platform);
+        var cancelled = false;
+        harness.Push.Handler = _ =>
+        {
+            if (!cancelled)
+            {
+                cancelled = true;
+                harness.Service.CancelAsync(Platform, campaign.Id, Ct).GetAwaiter().GetResult();
+            }
+
+            return null;
+        };
+
+        var report = await harness.Dispatcher.DispatchDueAsync(Ct);
+
+        Assert.Empty(report.Sent);
+        Assert.Equal(2, harness.Push.Sent.Count);
+        Assert.Equal(2, (await harness.Store.GetResultsAsync(campaign.Id, Ct)).Count);
+        Assert.Equal(CampaignStatus.Cancelled, (await harness.Store.GetCampaignAsync(campaign.Id, Ct))!.Status);
+    }
+
+    [Fact]
+    public async Task Results_record_language_and_device_kinds()
+    {
+        var harness = new Harness();
+        await harness.AddAsync("u1", devices: [PushDeviceKind.Ios, PushDeviceKind.Android], preferredLanguage: "ta");
+        var campaign = await harness.ScheduleNowAsync(Platform, contents: Text("en", "ta"));
+
+        await harness.Dispatcher.DispatchDueAsync(Ct);
+
+        var result = Assert.Single(await harness.Store.GetResultsAsync(campaign.Id, Ct));
+        Assert.Equal("ta", result.Language);
+        Assert.Equal([PushDeviceKind.Android, PushDeviceKind.Ios], result.DeviceKinds);
+    }
+
+    [Fact]
+    public async Task Failed_devices_are_counted_and_a_success_resets_the_count()
+    {
+        var harness = new Harness();
+        await harness.AddAsync("u1");
+        harness.Push.Handler = token => PushDelivery.Failure(token, new PushError(PushErrorCategory.ProviderUnavailable, "Busy"));
+        await harness.ScheduleNowAsync(Platform);
+        await harness.Dispatcher.DispatchDueAsync(Ct);
+        await harness.ScheduleNowAsync(Platform);
+        await harness.Dispatcher.DispatchDueAsync(Ct);
+        Assert.Equal(2, Assert.Single(await harness.Store.GetDevicesAsync(AudienceScope.Users, ["u1"], Ct)).Failures);
+
+        harness.Push.Handler = null;
+        await harness.ScheduleNowAsync(Platform);
+        await harness.Dispatcher.DispatchDueAsync(Ct);
+        Assert.Equal(0, Assert.Single(await harness.Store.GetDevicesAsync(AudienceScope.Users, ["u1"], Ct)).Failures);
     }
 
     [Fact]

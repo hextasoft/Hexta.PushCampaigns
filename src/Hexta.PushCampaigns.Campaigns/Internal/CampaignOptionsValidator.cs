@@ -62,12 +62,39 @@ internal sealed partial class CampaignOptionsValidator : IValidateOptions<Campai
 
         CheckRange(failures, "Retention.ResultsDays", options.Retention?.ResultsDays ?? 0, 7, 3650);
 
-        if (options.Storage is null || !Identifier().IsMatch(options.Storage.Schema ?? string.Empty) || !Identifier().IsMatch(options.Storage.TablePrefix ?? string.Empty))
+        if (options.Storage is null ||!Identifier().IsMatch(options.Storage.Schema ?? string.Empty) || !Identifier().IsMatch(options.Storage.TablePrefix ?? string.Empty))
         {
             failures.Add("Storage.Schema and Storage.TablePrefix must be plain identifiers (letters, digits and _, not starting with a digit).");
         }
 
         CheckRange(failures, nameof(options.SendChunkSize), options.SendChunkSize, 1, 10_000);
+
+        if (options.Endpoints is null)
+        {
+            failures.Add("Endpoints must not be null.");
+        }
+        else
+        {
+            // The key itself never goes into a message.
+            if (string.IsNullOrWhiteSpace(options.Endpoints.OpenTokenKey) || options.Endpoints.OpenTokenKey.Trim().Length < OpenTokens.MinKeyLength)
+            {
+                failures.Add(string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"Endpoints.OpenTokenKey must be a secret of at least {OpenTokens.MinKeyLength} characters (from a secret store or an environment variable)."));
+            }
+
+            CheckRange(failures, "Endpoints.OpenTokenDays", options.Endpoints.OpenTokenDays, 1, 365);
+        }
+
+        if (options.Dispatcher is null)
+        {
+            failures.Add("Dispatcher must not be null.");
+        }
+        else
+        {
+            CheckRange(failures, "Dispatcher.IntervalSeconds", options.Dispatcher.IntervalSeconds, 5, 3600);
+            CheckRange(failures, "Dispatcher.LeaseSeconds", options.Dispatcher.LeaseSeconds, 60, 7200);
+        }
 
         return failures.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(failures);
     }
@@ -235,6 +262,10 @@ internal sealed partial class CampaignOptionsValidator : IValidateOptions<Campai
             {
                 failures.Add("Every link needs a Key, a Label and a Path starting with \"/\".");
             }
+            else if (!LinkKey().IsMatch(link.Key))
+            {
+                failures.Add($"Link key \"{link.Key}\" must be letters, digits, '-', '_' or '.' (at most 64), so it can't be mistaken for an address.");
+            }
         }
 
         foreach (var duplicate in links.Where(x => !string.IsNullOrWhiteSpace(x?.Key)).GroupBy(x => x.Key, StringComparer.OrdinalIgnoreCase).Where(g => g.Count() > 1))
@@ -256,6 +287,9 @@ internal sealed partial class CampaignOptionsValidator : IValidateOptions<Campai
 
     [GeneratedRegex("^[A-Za-z_][A-Za-z0-9_]{0,62}$")]
     private static partial Regex Identifier();
+
+    [GeneratedRegex("^[A-Za-z0-9_.-]{1,64}$")]
+    private static partial Regex LinkKey();
 }
 
 /// <summary>Finds time zones by IANA or Windows id.</summary>

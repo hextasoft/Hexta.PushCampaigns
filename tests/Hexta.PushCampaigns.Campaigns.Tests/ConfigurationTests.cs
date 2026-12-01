@@ -23,10 +23,46 @@ public sealed class ConfigurationTests
         Assert.Contains(Problems(change), x => x.Contains(expected, StringComparison.Ordinal));
 
     [Fact]
-    public void Defaults_are_valid()
+    public void Defaults_need_only_the_open_token_key()
     {
-        Assert.False(new CampaignOptionsValidator().Validate(null, new CampaignOptions()).Failed);
+        var failures = new CampaignOptionsValidator().Validate(null, new CampaignOptions()).Failures!;
+        Assert.Contains("Endpoints.OpenTokenKey", Assert.Single(failures), StringComparison.Ordinal);
+        Assert.False(new CampaignOptionsValidator().Validate(null, new CampaignOptions { Endpoints = { OpenTokenKey = Harness.TestKey } }).Failed);
         Assert.Empty(Problems(_ => { }));
+    }
+
+    [Fact]
+    public void Open_token_key_is_never_in_a_message()
+    {
+        var problems = Problems(x =>
+        {
+            x.Endpoints.OpenTokenKey = "short-secret-value";
+            x.Endpoints.OpenTokenDays = 0;
+        });
+        Assert.Equal(2, problems.Count);
+        Assert.DoesNotContain(problems, x => x.Contains("short-secret-value", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Dispatcher_and_link_keys_are_checked()
+    {
+        var problems = Problems(x =>
+        {
+            x.Dispatcher.IntervalSeconds = 1;
+            x.Dispatcher.LeaseSeconds = 10;
+            x.Links.Add(new LinkOptions { Key = "https://x", Label = "X", Path = "/x" });
+        });
+        Assert.Equal(3, problems.Count);
+    }
+
+    [Fact]
+    public void Dispatcher_and_endpoint_defaults()
+    {
+        var options = new CampaignOptions();
+        Assert.Equal((60, 600), (options.Dispatcher.IntervalSeconds, options.Dispatcher.LeaseSeconds));
+        Assert.Equal(30, options.Endpoints.OpenTokenDays);
+        Assert.Null(options.Endpoints.DevicePolicy);
+        Assert.Equal(1024 * 1024, options.Image.MaxBytes);
     }
 
     [Fact]
@@ -188,8 +224,11 @@ public sealed class ConfigurationTests
         Assert.Equal(3, problems.Count);
     }
 
-    private static IConfigurationSection Section(Dictionary<string, string?> values) =>
-        new ConfigurationBuilder().AddInMemoryCollection(values).Build().GetSection(CampaignOptions.SectionName);
+    private static IConfigurationSection Section(Dictionary<string, string?> values)
+    {
+        values.TryAdd("PushCampaigns:Campaigns:Endpoints:OpenTokenKey", Harness.TestKey);
+        return new ConfigurationBuilder().AddInMemoryCollection(values).Build().GetSection(CampaignOptions.SectionName);
+    }
 
     private static ServiceProvider Services(IConfigurationSection section)
     {

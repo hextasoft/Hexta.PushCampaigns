@@ -6,7 +6,11 @@ namespace Hexta.PushCampaigns.Campaigns.Internal;
 /// <summary>The configuration-derived helpers, built once from the validated options.</summary>
 internal sealed class CampaignEngine
 {
-    public CampaignEngine(IOptions<CampaignOptions> options)
+    // Read when sending, not here: the delivery options fail validation when no provider is registered, and the
+    // editor services work without one.
+    private readonly IOptions<PushCampaignsOptions>? _deliveryOptions;
+
+    public CampaignEngine(IOptions<CampaignOptions> options, IOptions<PushCampaignsOptions>? deliveryOptions = null)
     {
         ArgumentNullException.ThrowIfNull(options);
 
@@ -15,7 +19,9 @@ internal sealed class CampaignEngine
         Languages = new LanguageChooser(Options);
         Rules = new CampaignRules(Options, Languages);
         QuietHours = new QuietHours(Options);
-        Messages = new CampaignMessages(Options, Languages);
+        OpenTokens = new OpenTokens(Options);
+        Messages = new CampaignMessages(Options, Languages, OpenTokens);
+        _deliveryOptions = deliveryOptions;
     }
 
     public CampaignOptions Options { get; }
@@ -26,7 +32,15 @@ internal sealed class CampaignEngine
 
     public QuietHours QuietHours { get; }
 
+    public OpenTokens OpenTokens { get; }
+
     public CampaignMessages Messages { get; }
+
+    /// <summary>The delivery service's batch limit: campaign notifications are sent in batches no larger.</summary>
+    public int MaxNotificationsPerBatch =>
+        Math.Max(1, _deliveryOptions?.Value.MaxNotificationsPerBatch ?? new PushCampaignsOptions().MaxNotificationsPerBatch);
+
+    public TimeSpan Lease => TimeSpan.FromSeconds(Options.Dispatcher.LeaseSeconds);
 
     public AudiencePlanner Planner(IPushCampaignStore store, TimeProvider time) =>
         new(Options, Rules, Languages, store, time);
@@ -47,4 +61,12 @@ internal static partial class CampaignLog
 
     [LoggerMessage(104, LogLevel.Debug, "Campaign {CampaignId} was taken by another dispatcher")]
     public static partial void CampaignTaken(ILogger logger, Guid campaignId);
+
+    [LoggerMessage(105, LogLevel.Warning,
+        "Campaign {CampaignId} resumed after its dispatcher stopped: {Done} recipients already have a result")]
+    public static partial void CampaignResumed(ILogger logger, Guid campaignId, int done);
+
+    [LoggerMessage(106, LogLevel.Information,
+        "Campaign {CampaignId} stopped after a chunk: it was cancelled or another dispatcher took it")]
+    public static partial void CampaignStopped(ILogger logger, Guid campaignId);
 }

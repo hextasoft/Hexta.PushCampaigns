@@ -11,6 +11,7 @@ public sealed class InMemoryPushCampaignStore : IPushCampaignStore
     private readonly List<PushDevice> _devices = [];
     private readonly Dictionary<(AudienceScope, string), PushPreference> _preferences = [];
     private readonly List<CampaignRecipientResult> _results = [];
+    private readonly HashSet<(Guid, string)> _resultKeys = [];
     private readonly List<CampaignEvent> _events = [];
 
     /// <inheritdoc />
@@ -35,17 +36,33 @@ public sealed class InMemoryPushCampaignStore : IPushCampaignStore
     }
 
     /// <inheritdoc />
-    public Task<IReadOnlyList<PushCampaign>> ListCampaignsAsync(PushSenderKind kind, string? tenantId, CancellationToken cancellationToken)
+    public Task<bool> DeleteCampaignAsync(Guid id, CancellationToken cancellationToken)
     {
         lock (_gate)
         {
-            IReadOnlyList<PushCampaign> found =
-            [
-                .. _campaigns.Values
-                    .Where(x => x.Sender.Kind == kind && string.Equals(x.Sender.TenantId, tenantId, StringComparison.Ordinal))
-                    .OrderByDescending(x => x.CreatedAt),
-            ];
-            return Task.FromResult(found);
+            if (_results.Any(x => x.CampaignId == id))
+            {
+                return Task.FromResult(false);
+            }
+
+            _campaigns.Remove(id);
+            _events.RemoveAll(x => x.CampaignId == id);
+            return Task.FromResult(true);
+        }
+    }
+
+    /// <inheritdoc />
+    public Task<CampaignPage> ListCampaignsAsync(PushSenderKind kind, string? tenantId, CampaignStatus? status, int skip, int take, CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            var matching = _campaigns.Values
+                .Where(x => x.Sender.Kind == kind && string.Equals(x.Sender.TenantId, tenantId, StringComparison.Ordinal))
+                .Where(x => status is null || x.Status == status)
+                .OrderByDescending(x => x.CreatedAt)
+                .ThenBy(x => x.Id)
+                .ToList();
+            return Task.FromResult(new CampaignPage([.. matching.Skip(Math.Max(0, skip)).Take(Math.Max(0, take))], matching.Count));
         }
     }
 
@@ -57,9 +74,7 @@ public sealed class InMemoryPushCampaignStore : IPushCampaignStore
             IReadOnlyList<PushCampaign> found =
             [
                 .. _campaigns.Values
-                    .Where(x => x.Status == CampaignStatus.Scheduled
-                        && (x.ScheduledFor ?? x.CreatedAt) <= now
-                        && (x.NotBefore is null || x.NotBefore <= now))
+                    .Where(x => IsDue(x, now) || IsAbandoned(x, now))
                     .OrderBy(x => x.ScheduledFor ?? x.CreatedAt),
             ];
             return Task.FromResult(found);
@@ -76,7 +91,69 @@ public sealed class InMemoryPushCampaignStore : IPushCampaignStore
                 return Task.FromResult(false);
             }
 
-            _campaigns[id] = campaign with { Status = newStatus };
+            _campaigns[id] = newStatus == CampaignStatus.Sending
+                ? campaign with { Status = newStatus }
+                : campaign with { Status = newStatus, LockedUntil = null, LeaseId = null };
+            return Task.FromResult(true);
+        }
+    }
+
+    /// <inheritdoc />
+    public Task<bool> TryLeaseAsync(Guid id, Guid leaseId, DateTimeOffset now, DateTimeOffset lockedUntil, CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            if (!_campaigns.TryGetValue(id, out var campaign) || !(IsDue(campaign, now) || IsAbandoned(campaign, now)))
+            {
+                return Task.FromResult(false);
+            }
+
+            _campaigns[id] = campaign with { Status = CampaignStatus.Sending, LockedUntil = lockedUntil, LeaseId = leaseId };
+            return Task.FromResult(true);
+        }
+    }
+
+    /// <inheritdoc />
+    public Task<bool> RenewLeaseAsync(Guid id, Guid leaseId, DateTimeOffset lockedUntil, CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            if (!_campaigns.TryGetValue(id, out var campaign) || campaign.Status != CampaignStatus.Sending || campaign.LeaseId != leaseId)
+            {
+                return Task.FromResult(false);
+            }
+
+            _campaigns[id] = campaign with { LockedUntil = lockedUntil };
+            return Task.FromResult(true);
+        }
+    }
+
+    /// <inheritdoc />
+    public Task<bool> CompleteSendAsync(Guid id, Guid leaseId, DateTimeOffset sentAt, CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            if (!_campaigns.TryGetValue(id, out var campaign) || campaign.Status != CampaignStatus.Sending || campaign.LeaseId != leaseId)
+            {
+                return Task.FromResult(false);
+            }
+
+            _campaigns[id] = campaign with { Status = CampaignStatus.Sent, SentAt = sentAt, LockedUntil = null, LeaseId = null };
+            return Task.FromResult(true);
+        }
+    }
+
+    /// <inheritdoc />
+    public Task<bool> TryDeferAsync(Guid id, DateTimeOffset notBefore, CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            if (!_campaigns.TryGetValue(id, out var campaign) || campaign.Status != CampaignStatus.Scheduled)
+            {
+                return Task.FromResult(false);
+            }
+
+            _campaigns[id] = campaign with { NotBefore = notBefore };
             return Task.FromResult(true);
         }
     }
@@ -88,7 +165,7 @@ public sealed class InMemoryPushCampaignStore : IPushCampaignStore
         lock (_gate)
         {
             _devices.RemoveAll(x => x.Scope == device.Scope && x.Token == device.Token);
-            _devices.Add(device);
+            _devices.Add(device with { Failures = 0 });
         }
 
         return Task.CompletedTask;
@@ -118,6 +195,37 @@ public sealed class InMemoryPushCampaignStore : IPushCampaignStore
     }
 
     /// <inheritdoc />
+    public Task RecordDeviceOutcomesAsync(AudienceScope scope, IReadOnlyCollection<string> succeededTokens, IReadOnlyCollection<string> failedTokens, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(succeededTokens);
+        ArgumentNullException.ThrowIfNull(failedTokens);
+        var ok = succeededTokens.ToHashSet(StringComparer.Ordinal);
+        var failed = failedTokens.ToHashSet(StringComparer.Ordinal);
+        lock (_gate)
+        {
+            for (var index = 0; index < _devices.Count; index++)
+            {
+                var device = _devices[index];
+                if (device.Scope != scope)
+                {
+                    continue;
+                }
+
+                if (ok.Contains(device.Token))
+                {
+                    _devices[index] = device with { Failures = 0 };
+                }
+                else if (failed.Contains(device.Token))
+                {
+                    _devices[index] = device with { Failures = device.Failures + 1 };
+                }
+            }
+        }
+
+        return Task.CompletedTask;
+    }
+
+    /// <inheritdoc />
     public Task<IReadOnlyList<PushPreference>> GetPreferencesAsync(AudienceScope scope, IReadOnlyCollection<string> recipientIds, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(recipientIds);
@@ -142,7 +250,7 @@ public sealed class InMemoryPushCampaignStore : IPushCampaignStore
     }
 
     /// <inheritdoc />
-    public Task<IReadOnlyDictionary<string, int>> CountSentSinceAsync(IReadOnlyCollection<string> recipientIds, DateTimeOffset since, string? tenantId, CancellationToken cancellationToken)
+    public Task<IReadOnlyDictionary<string, int>> CountSentSinceAsync(PushSenderKind kind, IReadOnlyCollection<string> recipientIds, DateTimeOffset since, string? tenantId, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(recipientIds);
         var ids = recipientIds.ToHashSet(StringComparer.Ordinal);
@@ -150,10 +258,9 @@ public sealed class InMemoryPushCampaignStore : IPushCampaignStore
         {
             IReadOnlyDictionary<string, int> counts = _results
                 .Where(x => x.Outcome == RecipientOutcome.Sent && x.At >= since && ids.Contains(x.RecipientId))
-                .Where(x => tenantId is null
-                    || (_campaigns.TryGetValue(x.CampaignId, out var campaign)
-                        && campaign.Sender.Kind == PushSenderKind.Tenant
-                        && string.Equals(campaign.Sender.TenantId, tenantId, StringComparison.Ordinal)))
+                .Where(x => _campaigns.TryGetValue(x.CampaignId, out var campaign)
+                    && campaign.Sender.Kind == kind
+                    && (tenantId is null || string.Equals(campaign.Sender.TenantId, tenantId, StringComparison.Ordinal)))
                 .GroupBy(x => x.RecipientId, StringComparer.Ordinal)
                 .ToDictionary(x => x.Key, x => x.Count(), StringComparer.Ordinal);
             return Task.FromResult(counts);
@@ -166,7 +273,15 @@ public sealed class InMemoryPushCampaignStore : IPushCampaignStore
         ArgumentNullException.ThrowIfNull(results);
         lock (_gate)
         {
-            _results.AddRange(results);
+            foreach (var result in results)
+            {
+                if (!_resultKeys.Add((result.CampaignId, result.RecipientId)))
+                {
+                    throw new InvalidOperationException("A result for this campaign and recipient is already recorded.");
+                }
+
+                _results.Add(result);
+            }
         }
 
         return Task.CompletedTask;
@@ -179,6 +294,46 @@ public sealed class InMemoryPushCampaignStore : IPushCampaignStore
         {
             IReadOnlyList<CampaignRecipientResult> found = [.. _results.Where(x => x.CampaignId == campaignId)];
             return Task.FromResult(found);
+        }
+    }
+
+    /// <inheritdoc />
+    public Task<CampaignResultPage> GetResultPageAsync(Guid campaignId, RecipientOutcome? outcome, int skip, int take, CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            var matching = _results
+                .Where(x => x.CampaignId == campaignId && (outcome is null || x.Outcome == outcome))
+                .OrderBy(x => x.RecipientId, StringComparer.Ordinal)
+                .ToList();
+            return Task.FromResult(new CampaignResultPage([.. matching.Skip(Math.Max(0, skip)).Take(Math.Max(0, take))], matching.Count));
+        }
+    }
+
+    /// <inheritdoc />
+    public Task<IReadOnlyDictionary<Guid, CampaignTotals>> GetTotalsAsync(IReadOnlyCollection<Guid> campaignIds, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(campaignIds);
+        var ids = campaignIds.ToHashSet();
+        lock (_gate)
+        {
+            var totals = new Dictionary<Guid, CampaignTotals>();
+            foreach (var id in ids)
+            {
+                var results = _results.Where(x => x.CampaignId == id).ToList();
+                var opened = _events.Where(x => x.CampaignId == id && x.Kind == CampaignEventKind.Opened)
+                    .Select(x => x.RecipientId).Distinct(StringComparer.Ordinal).Count();
+                if (results.Count > 0 || opened > 0)
+                {
+                    totals[id] = new CampaignTotals(
+                        results.Count(x => x.Outcome == RecipientOutcome.Sent),
+                        results.Count(x => x.Outcome == RecipientOutcome.Failed),
+                        results.Count(x => x.Outcome == RecipientOutcome.Skipped),
+                        opened);
+                }
+            }
+
+            return Task.FromResult<IReadOnlyDictionary<Guid, CampaignTotals>>(totals);
         }
     }
 
@@ -203,4 +358,12 @@ public sealed class InMemoryPushCampaignStore : IPushCampaignStore
             return Task.FromResult(found);
         }
     }
+
+    private static bool IsDue(PushCampaign campaign, DateTimeOffset now) =>
+        campaign.Status == CampaignStatus.Scheduled
+        && (campaign.ScheduledFor ?? campaign.CreatedAt) <= now
+        && (campaign.NotBefore is null || campaign.NotBefore <= now);
+
+    private static bool IsAbandoned(PushCampaign campaign, DateTimeOffset now) =>
+        campaign.Status == CampaignStatus.Sending && campaign.LockedUntil is { } until && until < now;
 }

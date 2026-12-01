@@ -12,6 +12,12 @@ internal sealed record AudiencePlan(
     IReadOnlyList<(string RecipientId, SkipReason Reason)> Skipped)
 {
     public int DeviceCount => Targets.Sum(x => x.Devices.Count);
+
+    public AudienceEstimate ToEstimate() => new(
+        Targets.Count,
+        DeviceCount,
+        Skipped.Count(x => x.Reason is SkipReason.OptedOut or SkipReason.NotOptedIn),
+        Skipped.Count(x => x.Reason is SkipReason.WeeklyCap or SkipReason.TenantCap));
 }
 
 /// <summary>
@@ -42,12 +48,20 @@ internal sealed class AudiencePlanner
 
     /// <summary>
     /// Plans a campaign. Order of rules for each matching person: said no (always wins), opt-in needed, no device of
-    /// a reached kind or language, weekly cap, tenant cap.
+    /// a reached kind or language, weekly cap (counted per audience kind), tenant cap.
     /// </summary>
+    /// <param name="source">The application's adapter.</param>
+    /// <param name="sender">The sender.</param>
+    /// <param name="audience">The conditions.</param>
+    /// <param name="devices">The campaign's device kinds; empty for all the sender reaches.</param>
+    /// <param name="done">Recipients to leave out entirely (they already have a result for this campaign), or null.</param>
+    /// <param name="cancellationToken">Cancels the work.</param>
     public async Task<AudiencePlan> PlanAsync(
         IPushAudienceSource source,
         PushSender sender,
         IReadOnlyList<AudienceCondition> audience,
+        IReadOnlyList<PushDeviceKind> devices,
+        IReadOnlySet<string>? done,
         CancellationToken cancellationToken)
     {
         var now = _time.GetUtcNow();
@@ -55,10 +69,17 @@ internal sealed class AudiencePlanner
         var skipped = new List<(string, SkipReason)>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
         var batch = new List<PushRecipient>(BatchSize);
+        var kinds = _rules.DeviceKinds(sender.Kind, audience, devices);
+        var hint = new PushAudienceHint([.. audience], [.. kinds.Order()]);
 
-        await foreach (var recipient in source.GetRecipientsAsync(sender, cancellationToken).ConfigureAwait(false))
+        await foreach (var recipient in source.GetRecipientsAsync(sender, hint, cancellationToken).ConfigureAwait(false))
         {
             if (recipient is null || string.IsNullOrEmpty(recipient.RecipientId) || !seen.Add(recipient.RecipientId))
+            {
+                continue;
+            }
+
+            if (done is not null && done.Contains(recipient.RecipientId))
             {
                 continue;
             }
@@ -77,14 +98,14 @@ internal sealed class AudiencePlanner
             batch.Add(recipient);
             if (batch.Count == BatchSize)
             {
-                await PlanBatchAsync(sender, audience, batch, now, targets, skipped, cancellationToken).ConfigureAwait(false);
+                await PlanBatchAsync(sender, audience, kinds, batch, now, targets, skipped, cancellationToken).ConfigureAwait(false);
                 batch.Clear();
             }
         }
 
         if (batch.Count > 0)
         {
-            await PlanBatchAsync(sender, audience, batch, now, targets, skipped, cancellationToken).ConfigureAwait(false);
+            await PlanBatchAsync(sender, audience, kinds, batch, now, targets, skipped, cancellationToken).ConfigureAwait(false);
         }
 
         return new AudiencePlan(targets, skipped);
@@ -93,6 +114,7 @@ internal sealed class AudiencePlanner
     private async Task PlanBatchAsync(
         PushSender sender,
         IReadOnlyList<AudienceCondition> audience,
+        HashSet<PushDeviceKind> kinds,
         List<PushRecipient> batch,
         DateTimeOffset now,
         List<PlannedRecipient> targets,
@@ -109,7 +131,6 @@ internal sealed class AudiencePlanner
         var devices = (await _store.GetDevicesAsync(scope, ids, cancellationToken).ConfigureAwait(false))
             .ToLookup(x => x.RecipientId, StringComparer.Ordinal);
 
-        var kinds = _rules.DeviceKinds(sender.Kind, audience);
         var languages = _rules.AllowedLanguages(audience);
 
         var candidates = new List<PlannedRecipient>();
@@ -157,13 +178,15 @@ internal sealed class AudiencePlanner
             return;
         }
 
+        // The weekly cap counts per audience kind (ADR 0014): the application's users and the tenants' customers are
+        // different audiences even when the application uses the same ids, so their counts never mix.
         var since = now - CapWindow;
         var candidateIds = candidates.Select(x => x.RecipientId).ToList();
-        var sentAll = await _store.CountSentSinceAsync(candidateIds, since, tenantId: null, cancellationToken).ConfigureAwait(false);
+        var sentAll = await _store.CountSentSinceAsync(sender.Kind, candidateIds, since, tenantId: null, cancellationToken).ConfigureAwait(false);
         IReadOnlyDictionary<string, int>? sentByTenant = null;
         if (sender.Kind == PushSenderKind.Tenant && senderOptions.WeeklyCapPerTenant is not null)
         {
-            sentByTenant = await _store.CountSentSinceAsync(candidateIds, since, sender.TenantId, cancellationToken).ConfigureAwait(false);
+            sentByTenant = await _store.CountSentSinceAsync(sender.Kind, candidateIds, since, sender.TenantId, cancellationToken).ConfigureAwait(false);
         }
 
         foreach (var candidate in candidates)

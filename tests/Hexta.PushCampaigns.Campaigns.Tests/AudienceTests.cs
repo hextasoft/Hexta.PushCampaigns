@@ -235,6 +235,68 @@ public sealed class AudienceTests
     public async Task Turned_off_sender_cannot_estimate()
     {
         var harness = new Harness(x => x.Senders.Tenant.Enabled = false);
-        await Assert.ThrowsAsync<CampaignValidationException>(() => harness.Service.EstimateAsync(TenantA, [], Ct));
+        var error = await Assert.ThrowsAsync<CampaignValidationException>(() => harness.Service.EstimateAsync(TenantA, [], Ct));
+        Assert.Equal(CampaignProblemKind.Forbidden, error.Kind);
+    }
+
+    [Fact]
+    public async Task Not_in_matches_other_values_and_people_without_one()
+    {
+        var harness = new Harness();
+        await harness.AddAsync("tn", facts: Facts(("state", "33")));
+        await harness.AddAsync("ka", facts: Facts(("state", "29")));
+        await harness.AddAsync("none");
+
+        var estimate = await harness.Service.EstimateAsync(Platform, [new("state", ["33"], Exclude: true)], Ct);
+
+        Assert.Equal(2, estimate.People);
+    }
+
+    [Fact]
+    public async Task Not_in_is_only_for_lists()
+    {
+        var harness = new Harness();
+        var error = await Assert.ThrowsAsync<CampaignValidationException>(() =>
+            harness.Service.EstimateAsync(Platform, [new("plan", ["gold"], Exclude: true)], Ct));
+        Assert.Contains("\"not in\"", Assert.Single(error.Problems), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Adapter_gets_the_conditions_and_device_kinds_as_a_hint()
+    {
+        var harness = new Harness();
+        AudienceCondition condition = new("state", ["33"]);
+
+        await harness.Service.EstimateAsync(Platform, [condition], [PushDeviceKind.Ios, PushDeviceKind.Android], Ct);
+
+        Assert.Equal([condition], harness.Source.LastHint!.Conditions);
+        Assert.Equal([PushDeviceKind.Android, PushDeviceKind.Ios], harness.Source.LastHint.Devices);
+    }
+
+    [Fact]
+    public async Task Campaign_device_list_narrows_the_devices_sent_to()
+    {
+        var harness = new Harness();
+        await harness.AddAsync("u1", devices: [PushDeviceKind.Android, PushDeviceKind.Browser]);
+        await harness.AddAsync("u2", devices: [PushDeviceKind.Browser]);
+
+        var estimate = await harness.Service.EstimateAsync(Platform, [], [PushDeviceKind.Android], Ct);
+
+        Assert.Equal(new AudienceEstimate(1, 1), estimate);
+        var draft = await harness.Service.CreateDraftAsync(Platform, new CampaignDraft("x", Text(), [], [PushDeviceKind.Android]), Ct);
+        await harness.Service.ScheduleAsync(Platform, draft.Id, null, Ct);
+        await harness.Dispatcher.DispatchDueAsync(Ct);
+        Assert.Equal(["u1-Android-0"], harness.Push.Tokens);
+    }
+
+    [Fact]
+    public async Task Estimate_counts_people_left_out_by_opt_out()
+    {
+        var harness = new Harness();
+        await harness.AddAsync("c1", ShopA, offers: true);
+        await harness.AddAsync("c2", ShopA, offers: false);
+        await harness.AddAsync("c3", ShopA);
+
+        Assert.Equal(new AudienceEstimate(1, 1, 2, 0), await harness.Service.EstimateAsync(TenantA, [], Ct));
     }
 }

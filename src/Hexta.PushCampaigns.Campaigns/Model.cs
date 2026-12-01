@@ -100,14 +100,16 @@ public sealed record PushOption(string Value, string Label);
 /// <param name="Token">The provider's token (a Web Push subscription for browsers, serialised by the provider).</param>
 /// <param name="Kind">Android, iPhone or browser.</param>
 /// <param name="Language">The device's or browser's language when it registered, or null.</param>
-/// <param name="RegisteredAt">When it registered or was last refreshed.</param>
+/// <param name="RegisteredAt">When it registered or was last refreshed (last seen).</param>
+/// <param name="Failures">Campaign sends to this device that failed in a row; a successful send resets it. Kept by the store.</param>
 public sealed record PushDevice(
     AudienceScope Scope,
     string RecipientId,
     string Token,
     PushDeviceKind Kind,
     string? Language,
-    DateTimeOffset RegisteredAt);
+    DateTimeOffset RegisteredAt,
+    int Failures = 0);
 
 /// <summary>A person's choices about campaign pushes.</summary>
 /// <param name="Scope">Users, or a tenant's customers.</param>
@@ -135,18 +137,35 @@ public enum DaysComparison
 /// <param name="Values">The values to match (MultiSelect, Choice, Language, Device).</param>
 /// <param name="Comparison">For DaysAgo dimensions.</param>
 /// <param name="Days">For DaysAgo dimensions: N.</param>
+/// <param name="Exclude">
+/// MultiSelect dimensions only: true matches people whose value is <b>not</b> one of the values, including people
+/// with no value (the HTTP API's <c>notIn</c>).
+/// </param>
 public sealed record AudienceCondition(
     string DimensionKey,
     IReadOnlyList<string> Values,
     DaysComparison? Comparison = null,
-    int? Days = null);
+    int? Days = null,
+    bool Exclude = false);
+
+/// <summary>
+/// A campaign's audience, passed to <see cref="IPushAudienceSource"/> so the application can narrow the people it
+/// reads from its own database. Only a hint: the engine applies every condition itself, so an adapter may ignore it,
+/// and an adapter that uses it must never leave out someone who matches.
+/// </summary>
+/// <param name="Conditions">The campaign's conditions; empty for everyone.</param>
+/// <param name="Devices">The device kinds the campaign reaches, already narrowed to the sender's.</param>
+public sealed record PushAudienceHint(IReadOnlyList<AudienceCondition> Conditions, IReadOnlyList<PushDeviceKind> Devices);
 
 /// <summary>What a campaign says in one language.</summary>
 /// <param name="Language">The language code.</param>
 /// <param name="Title">The title.</param>
 /// <param name="Body">The text.</param>
 /// <param name="ImageUrl">A picture, https, or null.</param>
-/// <param name="Link">Where a tap goes: an https address or a path in the application ("/plan"), or null.</param>
+/// <param name="Link">
+/// Where a tap goes: the key of a configured link (<see cref="CampaignOptions.Links"/>, for example "plan"), an https
+/// address, or null.
+/// </param>
 public sealed record CampaignContent(string Language, string Title, string Body, Uri? ImageUrl = null, string? Link = null);
 
 /// <summary>Where a campaign is in its life.</summary>
@@ -186,6 +205,12 @@ public sealed record PushCampaign
     /// <summary>Who gets it. Empty means everyone the sender reaches.</summary>
     public IReadOnlyList<AudienceCondition> Audience { get; init; } = [];
 
+    /// <summary>The kinds of device it goes to. Empty means every kind the sender reaches.</summary>
+    public IReadOnlyList<PushDeviceKind> Devices { get; init; } = [];
+
+    /// <summary>The festival it was written for (a key such as "pongal"), or null.</summary>
+    public string? Festival { get; init; }
+
     /// <summary>Where it is in its life.</summary>
     public CampaignStatus Status { get; init; } = CampaignStatus.Draft;
 
@@ -200,7 +225,30 @@ public sealed record PushCampaign
 
     /// <summary>When it finished going out.</summary>
     public DateTimeOffset? SentAt { get; init; }
+
+    /// <summary>
+    /// While <see cref="CampaignStatus.Sending"/>: the dispatcher run sending it holds it until this time and renews
+    /// the hold after every chunk. A campaign still sending after this time was left by a stopped run; the next run
+    /// resumes it, sending only to recipients with no recorded result.
+    /// </summary>
+    public DateTimeOffset? LockedUntil { get; init; }
+
+    /// <summary>The dispatcher run holding <see cref="LockedUntil"/>. Set by the store.</summary>
+    public Guid? LeaseId { get; init; }
 }
+
+/// <summary>What the person writing a campaign gives: everything except its schedule.</summary>
+/// <param name="Name">A name for the sender's list.</param>
+/// <param name="Contents">The text per language.</param>
+/// <param name="Audience">The conditions.</param>
+/// <param name="Devices">The device kinds; null or empty for every kind the sender reaches.</param>
+/// <param name="Festival">The festival key it is written for, or null.</param>
+public sealed record CampaignDraft(
+    string Name,
+    IReadOnlyList<CampaignContent> Contents,
+    IReadOnlyList<AudienceCondition> Audience,
+    IReadOnlyList<PushDeviceKind>? Devices = null,
+    string? Festival = null);
 
 /// <summary>What happened for one recipient.</summary>
 public enum RecipientOutcome
@@ -241,13 +289,34 @@ public enum SkipReason
 /// <param name="SkipReason">Why it was skipped, for <see cref="RecipientOutcome.Skipped"/>.</param>
 /// <param name="Error">The provider's error, for <see cref="RecipientOutcome.Failed"/>.</param>
 /// <param name="At">When.</param>
+/// <param name="Language">The language it went in (sent and failed results), or null.</param>
+/// <param name="DeviceKinds">The kinds of device it went to (sent and failed results), or null.</param>
 public sealed record CampaignRecipientResult(
     Guid CampaignId,
     string RecipientId,
     RecipientOutcome Outcome,
     SkipReason? SkipReason,
     string? Error,
-    DateTimeOffset At);
+    DateTimeOffset At,
+    string? Language = null,
+    IReadOnlyList<PushDeviceKind>? DeviceKinds = null);
+
+/// <summary>Counts for one campaign, for lists.</summary>
+/// <param name="Sent">Recipients sent to.</param>
+/// <param name="Failed">Recipients every device failed for.</param>
+/// <param name="Skipped">Recipients skipped.</param>
+/// <param name="Opened">Recipients who opened it.</param>
+public sealed record CampaignTotals(int Sent, int Failed, int Skipped, int Opened);
+
+/// <summary>One page of a sender's campaigns.</summary>
+/// <param name="Items">The campaigns on the page, newest first.</param>
+/// <param name="Total">How many there are in all.</param>
+public sealed record CampaignPage(IReadOnlyList<PushCampaign> Items, int Total);
+
+/// <summary>One page of a campaign's per-recipient results.</summary>
+/// <param name="Items">The results on the page, by recipient id.</param>
+/// <param name="Total">How many there are in all.</param>
+public sealed record CampaignResultPage(IReadOnlyList<CampaignRecipientResult> Items, int Total);
 
 /// <summary>Something a recipient did with a campaign.</summary>
 public enum CampaignEventKind
@@ -280,10 +349,30 @@ public sealed record CampaignSummary(
     int Opened,
     IReadOnlyDictionary<string, int> Actions);
 
+/// <summary>Counts for one part of a campaign's results: a language, a device kind or a day.</summary>
+/// <param name="Key">The language code, the device kind ("android", "ios", "browser") or the day ("yyyy-MM-dd").</param>
+/// <param name="Sent">Recipients sent to.</param>
+/// <param name="Failed">Recipients every device failed for.</param>
+/// <param name="Opened">Recipients who opened it (by day: the day they opened it).</param>
+public sealed record CampaignBreakdown(string Key, int Sent, int Failed, int Opened);
+
+/// <summary>How a campaign did, in all and in parts.</summary>
+/// <param name="Totals">The whole campaign.</param>
+/// <param name="ByLanguage">By the language people were sent.</param>
+/// <param name="ByDevice">By kind of device (a person with two kinds counts in both).</param>
+/// <param name="ByDay">By day in the configured time zone: sends by the day sent, opens by the day opened.</param>
+public sealed record CampaignReport(
+    CampaignSummary Totals,
+    IReadOnlyList<CampaignBreakdown> ByLanguage,
+    IReadOnlyList<CampaignBreakdown> ByDevice,
+    IReadOnlyList<CampaignBreakdown> ByDay);
+
 /// <summary>How many a campaign would reach now.</summary>
 /// <param name="People">Recipients it would be sent to.</param>
 /// <param name="Devices">Their devices it would be sent to.</param>
-public sealed record AudienceEstimate(int People, int Devices);
+/// <param name="SkippedOptedOut">Matching people left out because they said no, or never said yes where a yes is needed.</param>
+/// <param name="SkippedCap">Matching people left out by the weekly or per-tenant cap.</param>
+public sealed record AudienceEstimate(int People, int Devices, int SkippedOptedOut = 0, int SkippedCap = 0);
 
 /// <summary>What one dispatch run did.</summary>
 /// <param name="Sent">Campaigns that went out, with their summaries.</param>
@@ -292,7 +381,26 @@ public sealed record DispatchReport(
     IReadOnlyList<(Guid CampaignId, CampaignSummary Summary)> Sent,
     IReadOnlyList<(Guid CampaignId, DateTimeOffset NotBefore)> Deferred);
 
-/// <summary>A campaign's text, audience or schedule doesn't fit the configuration.</summary>
+/// <summary>What kind of problem a <see cref="CampaignValidationException"/> reports.</summary>
+public enum CampaignProblemKind
+{
+    /// <summary>The input doesn't fit the configuration (HTTP 400).</summary>
+    Invalid = 0,
+
+    /// <summary>No such campaign for this sender (HTTP 404).</summary>
+    NotFound = 1,
+
+    /// <summary>The campaign's state doesn't allow it, for example it is already sending (HTTP 409).</summary>
+    Conflict = 2,
+
+    /// <summary>This kind of sender is turned off (HTTP 403).</summary>
+    Forbidden = 3,
+}
+
+/// <summary>
+/// A campaign's text, audience or schedule doesn't fit the configuration, or its state doesn't allow the change
+/// (see <see cref="Kind"/>).
+/// </summary>
 public sealed class CampaignValidationException : Exception
 {
     /// <summary>Creates the exception.</summary>
@@ -319,18 +427,52 @@ public sealed class CampaignValidationException : Exception
     public CampaignValidationException(IReadOnlyList<string> problems)
         : base(problems.Count == 0 ? "The campaign is not valid." : string.Join(" ", problems)) => Problems = problems;
 
+    /// <summary>Creates the exception with one problem of a given kind.</summary>
+    /// <param name="kind">The kind of problem.</param>
+    /// <param name="message">The problem.</param>
+    public CampaignValidationException(CampaignProblemKind kind, string message)
+        : this([message]) => Kind = kind;
+
     /// <summary>Every problem found.</summary>
     public IReadOnlyList<string> Problems { get; }
+
+    /// <summary>The kind of problem; <see cref="CampaignProblemKind.Invalid"/> unless said otherwise.</summary>
+    public CampaignProblemKind Kind { get; }
 }
 
-/// <summary>Keys in <see cref="PushNotification.Data"/> of every campaign push, for apps and service workers.</summary>
+/// <summary>
+/// Keys in <see cref="PushNotification.Data"/> of every campaign push, for apps and service workers. Android pushes
+/// are data-only, so the app builds the notification from these keys; iPhone and browser pushes carry the title,
+/// body and picture as the visible notification as well.
+/// </summary>
 public static class CampaignDataKeys
 {
-    /// <summary>The campaign's id ("D" format), to report opens and actions.</summary>
+    /// <summary>The campaign's id ("D" format), to report opens and actions. Also on test sends.</summary>
     public const string CampaignId = "campaignId";
 
-    /// <summary>A path inside the application ("/plan") when the campaign links there; https links use <see cref="PushNotification.Link"/>.</summary>
-    public const string Path = "path";
+    /// <summary>The title in the recipient's language.</summary>
+    public const string Title = "title";
+
+    /// <summary>The text in the recipient's language.</summary>
+    public const string Body = "body";
+
+    /// <summary>The picture's https address; left out when there is none.</summary>
+    public const string Image = "image";
+
+    /// <summary>
+    /// Where a tap goes: a configured link key (for example "plan"; the app maps it to its own page) or an https
+    /// address. Left out when the campaign has no link. <see cref="PushNotification.Link"/> is never set.
+    /// </summary>
+    public const string Link = "link";
+
+    /// <summary>The Android notification channel (<see cref="ChannelOptions.AndroidChannelId"/>, "offers" by default).</summary>
+    public const string Channel = "channel";
+
+    /// <summary>
+    /// A signed token for reporting the open without signing in: the campaign, the recipient and an expiry, signed
+    /// with HMAC-SHA256 and <see cref="EndpointOptions.OpenTokenKey"/>. Left out on test sends.
+    /// </summary>
+    public const string OpenToken = "openToken";
 
     /// <summary>"1" on test sends: apps should not report opens or actions for them.</summary>
     public const string Test = "test";

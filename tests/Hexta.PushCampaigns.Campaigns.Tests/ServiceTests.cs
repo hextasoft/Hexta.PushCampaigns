@@ -47,12 +47,25 @@ public sealed class ServiceTests
     }
 
     [Theory]
-    [InlineData("plan", "must be a path")]
-    [InlineData("http://example.com", "must be a path")]
-    [InlineData("javascript:alert(1)", "must be a path")]
-    [InlineData("//evil.example.com", "must be a path")]
-    public async Task Links_must_be_paths_or_https(string link, string problem) =>
-        Assert.Contains(await ProblemsAsync([new CampaignContent("en", "Title", "Body", null, link)]), x => x.Contains(problem, StringComparison.Ordinal));
+    [InlineData("/business/plan")]
+    [InlineData("orders")]
+    [InlineData("http://example.com")]
+    [InlineData("javascript:alert(1)")]
+    [InlineData("//evil.example.com")]
+    public async Task Links_must_be_configured_keys_or_https(string link) =>
+        Assert.Contains(
+            await ProblemsAsync([new CampaignContent("en", "Title", "Body", null, link)]),
+            x => x.Contains("must be one of the configured links (plan) or an https address", StringComparison.Ordinal));
+
+    [Theory]
+    [InlineData("PLAN", "plan")]
+    [InlineData("https://example.com/blog", "https://example.com/blog")]
+    public async Task Link_keys_are_stored_as_configured(string link, string stored)
+    {
+        var harness = new Harness();
+        var draft = await harness.Service.CreateDraftAsync(Platform, "x", [new CampaignContent("en", "Title", "Body", null, link)], [], Ct);
+        Assert.Equal(stored, Assert.Single(draft.Contents).Link);
+    }
 
     [Fact]
     public async Task Picture_must_be_https() =>
@@ -87,11 +100,17 @@ public sealed class ServiceTests
     }
 
     [Fact]
-    public async Task Only_drafts_can_change()
+    public async Task Drafts_and_scheduled_campaigns_can_change_but_not_once_sending()
     {
         var harness = new Harness();
         var campaign = await harness.ScheduleNowAsync(Platform);
-        await Assert.ThrowsAsync<CampaignValidationException>(() => harness.Service.UpdateDraftAsync(Platform, campaign.Id, "x", Text(), [], Ct));
+        var changed0 = await harness.Service.UpdateDraftAsync(Platform, campaign.Id, "Renamed", Text(), [], Ct);
+        Assert.Equal((CampaignStatus.Scheduled, campaign.ScheduledFor, "Renamed"), (changed0.Status, changed0.ScheduledFor, changed0.Name));
+        Assert.Equal(CampaignStatus.Scheduled, (await harness.Store.GetCampaignAsync(campaign.Id, Ct))!.Status);
+
+        Assert.True(await harness.Store.TryChangeStatusAsync(campaign.Id, CampaignStatus.Scheduled, CampaignStatus.Sending, Ct));
+        var error = await Assert.ThrowsAsync<CampaignValidationException>(() => harness.Service.UpdateDraftAsync(Platform, campaign.Id, "x", Text(), [], Ct));
+        Assert.Equal(CampaignProblemKind.Conflict, error.Kind);
 
         var draft = await harness.Service.CreateDraftAsync(Platform, "Draft", Text(), [], Ct);
         var changed = await harness.Service.UpdateDraftAsync(Platform, draft.Id, "Renamed", Text("en", "hi"), [new("plan", ["gold"])], Ct);
@@ -126,7 +145,136 @@ public sealed class ServiceTests
 
         var sent = await harness.ScheduleNowAsync(Platform);
         await harness.Dispatcher.DispatchDueAsync(Ct);
-        await Assert.ThrowsAsync<CampaignValidationException>(() => harness.Service.CancelAsync(Platform, sent.Id, Ct));
+        var error = await Assert.ThrowsAsync<CampaignValidationException>(() => harness.Service.CancelAsync(Platform, sent.Id, Ct));
+        Assert.Equal(CampaignProblemKind.Conflict, error.Kind);
+    }
+
+    [Fact]
+    public async Task Missing_campaign_is_not_found()
+    {
+        var harness = new Harness();
+        var error = await Assert.ThrowsAsync<CampaignValidationException>(() => harness.Service.ScheduleAsync(Platform, Guid.NewGuid(), null, Ct));
+        Assert.Equal(CampaignProblemKind.NotFound, error.Kind);
+    }
+
+    [Fact]
+    public async Task Duplicate_makes_a_new_draft_with_the_same_text_audience_devices_and_festival()
+    {
+        var harness = new Harness();
+        await harness.AddAsync("u1");
+        var original = await harness.Service.CreateDraftAsync(
+            Platform,
+            new CampaignDraft("Pongal", Text("en", "ta"), [new("state", ["33"])], [PushDeviceKind.Android], "pongal"),
+            Ct);
+        await harness.Service.ScheduleAsync(Platform, original.Id, null, Ct);
+        await harness.Dispatcher.DispatchDueAsync(Ct);
+
+        var copy = await harness.Service.DuplicateAsync(Platform, original.Id, Ct);
+
+        Assert.NotEqual(original.Id, copy.Id);
+        Assert.Equal(("Pongal (copy)", CampaignStatus.Draft, "pongal"), (copy.Name, copy.Status, copy.Festival));
+        Assert.Equal(original.Contents, copy.Contents);
+        Assert.Equal([PushDeviceKind.Android], copy.Devices);
+        Assert.Null(copy.ScheduledFor);
+    }
+
+    [Fact]
+    public async Task Only_drafts_and_cancelled_campaigns_without_results_can_be_deleted()
+    {
+        var harness = new Harness();
+        await harness.AddAsync("u1");
+        var draft = await harness.Service.CreateDraftAsync(Platform, "x", Text(), [], Ct);
+        await harness.Service.DeleteAsync(Platform, draft.Id, Ct);
+        Assert.Null(await harness.Store.GetCampaignAsync(draft.Id, Ct));
+
+        var scheduled = await harness.ScheduleNowAsync(Platform);
+        Assert.Equal(
+            CampaignProblemKind.Conflict,
+            (await Assert.ThrowsAsync<CampaignValidationException>(() => harness.Service.DeleteAsync(Platform, scheduled.Id, Ct))).Kind);
+
+        // Cancelled part-way: its results stay for the weekly counts.
+        await harness.Store.AddResultsAsync([new(scheduled.Id, "u1", RecipientOutcome.Sent, null, null, Noon)], Ct);
+        await harness.Service.CancelAsync(Platform, scheduled.Id, Ct);
+        Assert.Equal(
+            CampaignProblemKind.Conflict,
+            (await Assert.ThrowsAsync<CampaignValidationException>(() => harness.Service.DeleteAsync(Platform, scheduled.Id, Ct))).Kind);
+    }
+
+    [Fact]
+    public async Task Devices_and_festival_are_checked()
+    {
+        var harness = new Harness();
+        var error = await Assert.ThrowsAsync<CampaignValidationException>(() => harness.Service.CreateDraftAsync(
+            TenantA,
+            new CampaignDraft("x", Text(), [], [PushDeviceKind.Android], "Pongal 2027!"),
+            Ct));
+        Assert.Contains(error.Problems, x => x.Contains("don't reach Android", StringComparison.Ordinal));
+        Assert.Contains(error.Problems, x => x.Contains("festival key", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Page_of_campaigns_with_their_counts()
+    {
+        var harness = new Harness();
+        await harness.AddAsync("u1");
+        await harness.AddAsync("u2", offers: false);
+        var sent = await harness.ScheduleNowAsync(Platform);
+        await harness.Dispatcher.DispatchDueAsync(Ct);
+        await harness.Events.ReportOpenedAsync(sent.Id, "u1", Ct);
+        harness.Time.Advance(TimeSpan.FromMinutes(1));
+        var draft = await harness.Service.CreateDraftAsync(Platform, "Later", Text(), [], Ct);
+
+        var (page, totals) = await harness.Service.ListPageAsync(Platform, null, 1, 1, Ct);
+        Assert.Equal(2, page.Total);
+        Assert.Equal(draft.Id, Assert.Single(page.Items).Id);
+        Assert.Empty(totals);
+
+        (page, totals) = await harness.Service.ListPageAsync(Platform, CampaignStatus.Sent, 1, 10, Ct);
+        Assert.Equal(sent.Id, Assert.Single(page.Items).Id);
+        Assert.Equal(new CampaignTotals(1, 0, 1, 1), totals[sent.Id]);
+    }
+
+    [Fact]
+    public async Task Report_by_language_device_and_day_and_paged_details()
+    {
+        var harness = new Harness();
+        await harness.AddAsync("u1", preferredLanguage: "ta");
+        await harness.AddAsync("u2", devices: [PushDeviceKind.Ios]);
+        await harness.AddAsync("u3", offers: false);
+        var campaign = await harness.ScheduleNowAsync(Platform, contents: Text("en", "ta"));
+        await harness.Dispatcher.DispatchDueAsync(Ct);
+        harness.Time.Advance(TimeSpan.FromDays(1));
+        await harness.Events.ReportOpenedAsync(campaign.Id, "u1", Ct);
+
+        var report = await harness.Service.GetReportAsync(Platform, campaign.Id, Ct);
+
+        Assert.NotNull(report);
+        Assert.Equal(2, report.Totals.Sent);
+        Assert.Equal([new CampaignBreakdown("en", 1, 0, 0), new CampaignBreakdown("ta", 1, 0, 1)], report.ByLanguage);
+        Assert.Equal([new CampaignBreakdown("android", 1, 0, 1), new CampaignBreakdown("ios", 1, 0, 0)], report.ByDevice);
+        Assert.Equal([new CampaignBreakdown("2026-12-02", 2, 0, 0), new CampaignBreakdown("2026-12-03", 0, 0, 1)], report.ByDay);
+        Assert.Null(await harness.Service.GetReportAsync(TenantA, campaign.Id, Ct));
+
+        var details = await harness.Service.GetResultPageAsync(Platform, campaign.Id, null, 2, 2, Ct);
+        Assert.Equal(3, details!.Total);
+        Assert.Equal("u3", Assert.Single(details.Items).RecipientId);
+        var skipped = await harness.Service.GetResultPageAsync(Platform, campaign.Id, RecipientOutcome.Skipped, 1, 10, Ct);
+        Assert.Equal(SkipReason.OptedOut, Assert.Single(skipped!.Items).SkipReason);
+    }
+
+    [Fact]
+    public async Task Options_for_each_kind_of_dimension()
+    {
+        var harness = new Harness();
+        harness.Source.Options["plan"] = [new PushOption("x", "X")];
+
+        Assert.Equal(new PushOption("33", "Tamil Nadu"), (await harness.Service.GetOptionsAsync(Platform, "state", Ct))!.Single(x => x.Value == "33"));
+        Assert.Equal(["free", "gold"], (await harness.Service.GetOptionsAsync(Platform, "plan", Ct))!.Select(x => x.Value));
+        Assert.Null(await harness.Service.GetOptionsAsync(TenantA, "plan", Ct));
+        Assert.Equal(["en", "hi", "ta"], (await harness.Service.GetOptionsAsync(Platform, "language", Ct))!.Select(x => x.Value));
+        Assert.Equal(["browser"], (await harness.Service.GetOptionsAsync(TenantA, "device", Ct))!.Select(x => x.Value));
+        Assert.Empty((await harness.Service.GetOptionsAsync(Platform, "lastSale", Ct))!);
+        Assert.Null(await harness.Service.GetOptionsAsync(Platform, "nothing", Ct));
     }
 
     [Fact]
@@ -143,11 +291,13 @@ public sealed class ServiceTests
         Assert.True(result.Succeeded);
         var sent = Assert.Single(harness.Push.Sent);
         Assert.Equal(["owner-phone"], FakePushService.Tokens0(sent));
-        Assert.Equal("Title ta", sent.Title);
+        Assert.Equal("Title ta", sent.Data[CampaignDataKeys.Title]);
         Assert.Equal("1", sent.Data[CampaignDataKeys.Test]);
         Assert.Empty(await harness.Store.GetResultsAsync(draft.Id, Ct));
         Assert.Equal(CampaignStatus.Draft, (await harness.Store.GetCampaignAsync(draft.Id, Ct))!.Status);
-        Assert.Empty(await harness.Store.CountSentSinceAsync(["owner-a"], Noon.AddDays(-7), null, Ct));
+        Assert.Empty(await harness.Store.CountSentSinceAsync(PushSenderKind.Platform, ["owner-a"], Noon.AddDays(-7), null, Ct));
+        Assert.Equal(harness.Push.Sent.Single().Data[CampaignDataKeys.CampaignId], draft.Id.ToString("D"));
+        Assert.False(harness.Push.Sent.Single().Data.ContainsKey(CampaignDataKeys.OpenToken));
     }
 
     [Fact]

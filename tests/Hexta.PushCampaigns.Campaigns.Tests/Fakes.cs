@@ -46,8 +46,22 @@ internal sealed class FakePushService : IPushNotificationService
         return Task.FromResult(PushSendResult.Create("Fake", deliveries));
     }
 
-    public Task<PushBatchResult> SendBatchAsync(IReadOnlyList<PushNotification> notifications, CancellationToken cancellationToken = default) =>
-        throw new NotSupportedException();
+    public List<int> BatchSizes { get; } = [];
+
+    public async Task<PushBatchResult> SendBatchAsync(IReadOnlyList<PushNotification> notifications, CancellationToken cancellationToken = default)
+    {
+        BatchSizes.Add(notifications.Count);
+        var results = new List<PushSendResult>();
+        foreach (var notification in notifications)
+        {
+            results.Add(await SendAsync(notification, cancellationToken));
+        }
+
+        return PushBatchResult.Create(results);
+    }
+
+    /// <summary>The notification sent to one token.</summary>
+    public PushNotification To(string token) => Sent.Single(x => Tokens0(x).Contains(token));
 }
 
 /// <summary>The application's adapter over a list, returning everyone regardless of sender (the engine must filter).</summary>
@@ -56,6 +70,14 @@ internal sealed class ListAudienceSource : IPushAudienceSource
     public List<PushRecipient> Recipients { get; } = [];
 
     public Dictionary<string, IReadOnlyList<PushOption>> Options { get; } = [];
+
+    public PushAudienceHint? LastHint { get; private set; }
+
+    public IAsyncEnumerable<PushRecipient> GetRecipientsAsync(PushSender sender, PushAudienceHint hint, CancellationToken cancellationToken)
+    {
+        LastHint = hint;
+        return GetRecipientsAsync(sender, cancellationToken);
+    }
 
     public async IAsyncEnumerable<PushRecipient> GetRecipientsAsync(PushSender sender, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
@@ -80,7 +102,9 @@ internal sealed class Harness
     public const string ShopA = "shop-a";
     public const string ShopB = "shop-b";
 
-    public Harness(Action<CampaignOptions>? configure = null)
+    public const string TestKey = "test-open-token-key-0123456789-abcdef";
+
+    public Harness(Action<CampaignOptions>? configure = null, int maxNotificationsPerBatch = 1000)
     {
         Options = TestOptions();
         configure?.Invoke(Options);
@@ -90,11 +114,13 @@ internal sealed class Harness
             throw new InvalidOperationException(validation.FailureMessage);
         }
 
-        Engine = new CampaignEngine(Microsoft.Extensions.Options.Options.Create(Options));
+        Engine = new CampaignEngine(
+            Microsoft.Extensions.Options.Options.Create(Options),
+            Microsoft.Extensions.Options.Options.Create(new PushCampaignsOptions { MaxNotificationsPerBatch = maxNotificationsPerBatch }));
         Service = new PushCampaignService(Engine, Store, Source, Push, Time);
         Dispatcher = new PushCampaignDispatcher(Engine, Store, Source, Push, Time, NullLogger<PushCampaignDispatcher>.Instance);
         Registry = new PushAudienceRegistry(Engine, Store, Time);
-        Events = new PushCampaignEvents(Store, Time);
+        Events = new PushCampaignEvents(Engine, Store, Time);
     }
 
     public static CancellationToken Ct => TestContext.Current.CancellationToken;
@@ -126,6 +152,8 @@ internal sealed class Harness
     public static CampaignOptions TestOptions()
     {
         var options = new CampaignOptions();
+        options.Endpoints.OpenTokenKey = TestKey;
+        options.Links.Add(new LinkOptions { Key = "plan", Label = "Plan & billing", Path = "/business/plan" });
         options.Languages.Add(new LanguageOptions { Code = "en", Name = "English" });
         options.Languages.Add(new LanguageOptions { Code = "hi", Name = "Hindi" });
         options.Languages.Add(new LanguageOptions { Code = "ta", Name = "Tamil" });
@@ -176,23 +204,24 @@ internal sealed class Harness
         return await Service.ScheduleAsync(sender, draft.Id, null, Ct);
     }
 
-    /// <summary>Records that people were sent a campaign of a sender at a time, for cap tests.</summary>
+    /// <summary>Records that people were sent campaigns of a sender at a time (one campaign per id given), for cap tests.</summary>
     public async Task SeedSentAsync(PushSender sender, DateTimeOffset at, params string[] recipientIds)
     {
-        var campaign = new PushCampaign
+        foreach (var recipientId in recipientIds)
         {
-            Id = Guid.NewGuid(),
-            Sender = sender,
-            Name = "Earlier",
-            Contents = Text(),
-            Status = CampaignStatus.Sent,
-            CreatedAt = at,
-            SentAt = at,
-        };
-        await Store.SaveCampaignAsync(campaign, Ct);
-        await Store.AddResultsAsync(
-            [.. recipientIds.Select(x => new CampaignRecipientResult(campaign.Id, x, RecipientOutcome.Sent, null, null, at))],
-            Ct);
+            var campaign = new PushCampaign
+            {
+                Id = Guid.NewGuid(),
+                Sender = sender,
+                Name = "Earlier",
+                Contents = Text(),
+                Status = CampaignStatus.Sent,
+                CreatedAt = at,
+                SentAt = at,
+            };
+            await Store.SaveCampaignAsync(campaign, Ct);
+            await Store.AddResultsAsync([new CampaignRecipientResult(campaign.Id, recipientId, RecipientOutcome.Sent, null, null, at)], Ct);
+        }
     }
 
     public static Dictionary<string, string?> Facts(params (string Key, string? Value)[] facts) =>

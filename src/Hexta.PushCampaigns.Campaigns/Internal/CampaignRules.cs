@@ -28,9 +28,38 @@ internal sealed class CampaignRules
 
         if (!_options.Senders.For(sender.Kind).Enabled)
         {
-            throw new CampaignValidationException($"{sender.Kind} campaigns are turned off in the configuration.");
+            throw new CampaignValidationException(CampaignProblemKind.Forbidden, $"{sender.Kind} campaigns are turned off in the configuration.");
         }
     }
+
+    /// <summary>Problems with a campaign's device kinds and festival key; empty when they fit.</summary>
+    public List<string> CheckDevicesAndFestival(PushSender sender, IReadOnlyList<PushDeviceKind>? devices, string? festival)
+    {
+        var problems = new List<string>();
+        var allowed = _options.Senders.DevicesFor(sender.Kind);
+        foreach (var kind in devices ?? [])
+        {
+            if (!Enum.IsDefined(kind))
+            {
+                problems.Add("A device kind is not known (use Android, Ios or Browser).");
+            }
+            else if (!allowed.Contains(kind))
+            {
+                problems.Add($"{sender.Kind} campaigns don't reach {kind} devices.");
+            }
+        }
+
+        if (festival is not null && (festival.Length is 0 or > 64 || !festival.All(x => char.IsAsciiLetterOrDigit(x) || x == '-')))
+        {
+            problems.Add("The festival must be a festival key such as \"pongal\".");
+        }
+
+        return problems;
+    }
+
+    /// <summary>The texts with configured link keys written as configured ("Plan" becomes "plan").</summary>
+    public IReadOnlyList<CampaignContent> NormaliseLinks(IReadOnlyList<CampaignContent> contents) =>
+        [.. contents.Select(x => x.Link is { } link && FindLink(link) is { } configured ? x with { Link = configured.Key } : x)];
 
     /// <summary>True when the campaign belongs to the sender (same kind and tenant).</summary>
     public static bool Owns(PushSender sender, PushCampaign campaign) =>
@@ -151,7 +180,7 @@ internal sealed class CampaignRules
             var matches = dimension.Type switch
             {
                 DimensionType.MultiSelect or DimensionType.Choice =>
-                    fact is not null && condition.Values.Contains(fact.Trim(), StringComparer.OrdinalIgnoreCase),
+                    (fact is not null && condition.Values.Contains(fact.Trim(), StringComparer.OrdinalIgnoreCase)) != condition.Exclude,
                 DimensionType.DaysAgo => MatchesDays(fact, condition, now),
                 _ => true,
             };
@@ -165,10 +194,18 @@ internal sealed class CampaignRules
         return true;
     }
 
-    /// <summary>The device kinds a campaign reaches: the sender's, narrowed by a Device condition.</summary>
-    public HashSet<PushDeviceKind> DeviceKinds(PushSenderKind kind, IReadOnlyList<AudienceCondition> audience)
+    /// <summary>
+    /// The device kinds a campaign reaches: the sender's, narrowed by the campaign's own device list and by a Device
+    /// condition.
+    /// </summary>
+    public HashSet<PushDeviceKind> DeviceKinds(PushSenderKind kind, IReadOnlyList<AudienceCondition> audience, IReadOnlyList<PushDeviceKind>? devices = null)
     {
         var kinds = _options.Senders.DevicesFor(kind).ToHashSet();
+        if (devices is { Count: > 0 })
+        {
+            kinds.IntersectWith(devices);
+        }
+
         foreach (var condition in audience)
         {
             if (FindDimension(condition.DimensionKey)?.Type == DimensionType.Device)
@@ -194,13 +231,23 @@ internal sealed class CampaignRules
         return null;
     }
 
-    private DimensionOptions? FindDimension(string key) =>
+    /// <summary>A configured dimension by key, ignoring case, or null.</summary>
+    public DimensionOptions? FindDimension(string key) =>
         _options.Dimensions.FirstOrDefault(x => string.Equals(x.Key, key, StringComparison.OrdinalIgnoreCase));
+
+    private LinkOptions? FindLink(string key) =>
+        _options.Links.FirstOrDefault(x => string.Equals(x.Key, key, StringComparison.OrdinalIgnoreCase));
 
     private void CheckCondition(List<string> problems, PushSender sender, DimensionOptions dimension, AudienceCondition condition)
     {
         var values = condition.Values ?? [];
         var label = dimension.Label;
+        if (condition.Exclude && dimension.Type != DimensionType.MultiSelect)
+        {
+            problems.Add($"\"{label}\" can't be used as \"not in\"; only lists of values can.");
+            return;
+        }
+
         if (dimension.Type == DimensionType.DaysAgo)
         {
             if (condition.Comparison is not { } comparison || !Enum.IsDefined(comparison))
@@ -303,17 +350,19 @@ internal sealed class CampaignRules
         }
     }
 
-    private static string? LinkProblem(string link)
+    private string? LinkProblem(string link)
     {
-        if (link.StartsWith('/'))
+        if (FindLink(link) is not null)
         {
-            return link.StartsWith("//", StringComparison.Ordinal) || link.Any(char.IsWhiteSpace)
-                ? "must be a path such as \"/plan\" or an https address."
-                : null;
+            return null;
         }
 
-        return Uri.TryCreate(link, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps
-            ? null
-            : "must be a path such as \"/plan\" or an https address.";
+        if (Uri.TryCreate(link, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps && !link.Any(char.IsWhiteSpace))
+        {
+            return null;
+        }
+
+        var keys = _options.Links.Count == 0 ? "none are configured" : string.Join(", ", _options.Links.Select(x => x.Key));
+        return $"must be one of the configured links ({keys}) or an https address.";
     }
 }

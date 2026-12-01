@@ -37,10 +37,10 @@ public sealed class LanguageTests
         await harness.ScheduleNowAsync(Platform, contents: Text("en", "ta"));
         await harness.Dispatcher.DispatchDueAsync(Ct);
 
-        var byTitle = harness.Push.Sent.ToDictionary(x => x.Title!, FakePushService.Tokens0);
+        var byTitle = harness.Push.Sent.GroupBy(x => x.Data[CampaignDataKeys.Title]).ToDictionary(x => x.Key, x => x.SelectMany(FakePushService.Tokens0).ToList());
         Assert.Equal(["tamil-Android-0"], byTitle["Title ta"]);
         Assert.Equal(["english-Android-0", "hindi-Android-0"], byTitle["Title en"].Order());
-        Assert.Equal(2, harness.Push.Sent.Count);
+        Assert.Equal(3, harness.Push.Sent.Count);
     }
 
     [Fact]
@@ -54,8 +54,8 @@ public sealed class LanguageTests
         await harness.ScheduleNowAsync(Platform, contents: Text("en", "hi"));
         await harness.Dispatcher.DispatchDueAsync(Ct);
 
-        Assert.Equal(["phone"], FakePushService.Tokens0(harness.Push.Sent.Single(x => x.Title == "Title hi")));
-        Assert.Equal(["laptop"], FakePushService.Tokens0(harness.Push.Sent.Single(x => x.Title == "Title en")));
+        Assert.Equal(["phone"], FakePushService.Tokens0(harness.Push.Sent.Single(x => x.Data[CampaignDataKeys.Title] == "Title hi")));
+        Assert.Equal(["laptop"], FakePushService.Tokens0(harness.Push.Sent.Single(x => x.Data[CampaignDataKeys.Title] == "Title en")));
     }
 
     [Fact]

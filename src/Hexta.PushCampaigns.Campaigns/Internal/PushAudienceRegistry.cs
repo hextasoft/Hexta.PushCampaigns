@@ -64,17 +64,31 @@ internal sealed class PushAudienceRegistry : IPushAudienceRegistry
 /// <summary>Opens and actions reported by apps and browsers.</summary>
 internal sealed class PushCampaignEvents : IPushCampaignEvents
 {
+    private readonly CampaignEngine _engine;
     private readonly IPushCampaignStore _store;
     private readonly TimeProvider _time;
 
-    public PushCampaignEvents(IPushCampaignStore store, TimeProvider time)
+    public PushCampaignEvents(CampaignEngine engine, IPushCampaignStore store, TimeProvider time)
     {
+        _engine = engine;
         _store = store;
         _time = time;
     }
 
     public Task<bool> ReportOpenedAsync(Guid campaignId, string recipientId, CancellationToken cancellationToken = default) =>
         AddAsync(campaignId, recipientId, CampaignEventKind.Opened, null, cancellationToken);
+
+    public Task<bool> ReportOpenedByTokenAsync(string openToken, Guid? campaignId = null, CancellationToken cancellationToken = default)
+    {
+        if (!_engine.OpenTokens.TryRead(openToken, _time.GetUtcNow(), out var tokenCampaign, out var recipientId)
+            || (campaignId is { } claimed && claimed != tokenCampaign)
+            || string.IsNullOrEmpty(recipientId))
+        {
+            return Task.FromResult(false);
+        }
+
+        return AddAsync(tokenCampaign, recipientId, CampaignEventKind.Opened, null, cancellationToken);
+    }
 
     public Task<bool> ReportActionAsync(Guid campaignId, string recipientId, string action, CancellationToken cancellationToken = default)
     {
