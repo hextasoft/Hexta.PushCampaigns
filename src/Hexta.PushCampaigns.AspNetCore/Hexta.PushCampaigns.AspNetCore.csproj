@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFrameworks>$(LibraryTargetFrameworks)</TargetFrameworks>
+    <RootNamespace>Hexta.PushCampaigns.AspNetCore</RootNamespace>
+    <IsPackable>true</IsPackable>
+    <PackageTags>$(PackageTags);aspnetcore;minimal-api</PackageTags>
+    <Description>Minimal-API endpoints for Hexta.PushCampaigns: the campaign editor's routes (campaigns, audience count, test sends, delivery reports with CSV, picture upload, festivals), device and preference registration for apps and browsers, open and delivery receipts, and a background service that sends due campaigns. Authorization by policy names from configuration.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Hexta.PushCampaigns.Campaigns\Hexta.PushCampaigns.Campaigns.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Hexta.PushCampaigns.AspNetCore.Tests" />
+  </ItemGroup>
+
+</Project>

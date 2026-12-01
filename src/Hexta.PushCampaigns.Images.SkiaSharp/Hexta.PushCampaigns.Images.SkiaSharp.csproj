@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFrameworks>$(LibraryTargetFrameworks)</TargetFrameworks>
+    <RootNamespace>Hexta.PushCampaigns.Images.SkiaSharp</RootNamespace>
+    <IsPackable>true</IsPackable>
+    <PackageTags>$(PackageTags);images;skiasharp</PackageTags>
+    <Description>Optional picture processing for Hexta.PushCampaigns uploads with SkiaSharp: turns photos the right way up (EXIF), fills and crops them to 1024 × 512 for Android's big picture, and saves JPEG within 1 MB. On Linux containers also add SkiaSharp.NativeAssets.Linux.NoDependencies.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Hexta.PushCampaigns.Campaigns\Hexta.PushCampaigns.Campaigns.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="SkiaSharp" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Hexta.PushCampaigns.AspNetCore.Tests" />
+  </ItemGroup>
+
+</Project>

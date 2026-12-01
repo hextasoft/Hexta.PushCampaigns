@@ -5,6 +5,10 @@
     <!-- Firebase provider (ADR 0006). 3.7.1 ships lib/net6.0, used by net8.0, net10.0 and net11.0. -->
     <PackageVersion Include="FirebaseAdmin" Version="3.7.1" />
 
+    <!-- Optional picture processor (ADR 0014). MIT; lib/net6.0, net9.0 and net10.0. Native assets for Linux
+         containers are the application's choice (SkiaSharp.NativeAssets.Linux.NoDependencies), see the README. -->
+    <PackageVersion Include="SkiaSharp" Version="4.153.1" />
+
     <!-- Tests -->
     <PackageVersion Include="xunit.v3" Version="4.0.3" />
     <PackageVersion Include="NSubstitute" Version="6.2.0" />
