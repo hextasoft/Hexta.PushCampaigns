@@ -1,5 +1,6 @@
 import { HttpClient, HttpParams, HttpResourceRequest } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
+import { PushApiRoutes } from '@hexta/push-campaigns-core';
 import { Observable } from 'rxjs';
 import {
   AudienceCount,
@@ -22,10 +23,12 @@ import { PushCampaignsSettings } from './options';
 export class PushCampaignsApi {
   private readonly http = inject(HttpClient);
   private readonly settings = inject(PushCampaignsSettings);
+  /** Route addresses, shared with the React library (@hexta/push-campaigns-core). */
+  private readonly routes = new PushApiRoutes(this.settings.apiBaseUrl);
 
   /** Full URL of a route under the configured base, e.g. `url('/config')`. */
   url(route: string): string {
-    return `${this.settings.apiBaseUrl}${route}`;
+    return this.routes.url(route);
   }
 
   /** A GET request for `httpResource`, with the configured headers. */
@@ -36,19 +39,19 @@ export class PushCampaignsApi {
   }
 
   configUrl(): string {
-    return this.url('/config');
+    return this.routes.config();
   }
 
   dimensionOptionsUrl(key: string): string {
-    return this.url(`/dimensions/${encodeURIComponent(key)}/options`);
+    return this.routes.dimensionOptions(key);
   }
 
   festivalsUrl(year: number): string {
-    return this.url(`/festivals?year=${year}`);
+    return this.routes.festivals(year);
   }
 
   campaignUrl(id: string): string {
-    return this.url(`/campaigns/${encodeURIComponent(id)}`);
+    return this.routes.campaign(id);
   }
 
   listParams(status: CampaignStatus | null, page: number, pageSize: number): HttpParams {
@@ -58,12 +61,12 @@ export class PushCampaignsApi {
   }
 
   resultsUrl(id: string): string {
-    return `${this.campaignUrl(id)}/results`;
+    return this.routes.results(id);
   }
 
   /** `GET /campaigns/{id}/results.csv`. */
   resultsCsvUrl(id: string): string {
-    return `${this.campaignUrl(id)}/results.csv`;
+    return this.routes.resultsCsv(id);
   }
 
   /** The recipients as CSV, through HttpClient so the product's sign-in interceptor applies. */

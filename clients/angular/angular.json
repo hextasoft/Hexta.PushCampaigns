@@ -15,7 +15,8 @@
         "build": {
           "builder": "@angular/build:library",
           "options": {
-            "tsConfig": "projects/push-campaigns/tsconfig.lib.json"
+            "tsConfig": "projects/push-campaigns/tsconfig.lib.json",
+            "allowedNonPeerDependencies": ["@hexta/push-campaigns-core"]
           },
           "configurations": {
             "production": {},

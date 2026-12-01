@@ -12,6 +12,9 @@ them and maps its own colours onto them.
 - Peer dependencies: `@angular/core`, `@angular/common`, `@angular/router` 22.2 or later, `rxjs` 7.8, and
   [`ngx-image-cropper`](https://github.com/Mawi137/ngx-image-cropper) 9.1 (MIT, supports Angular 17.3 and later;
   used only for the picture cropper).
+- Dependency: [`@hexta/push-campaigns-core`](../../../core/README.md), the framework-free half shared with the React
+  pages (HTTP shapes, editor and report logic, picture planning, labels). The helpers and shapes below are re-exported
+  from it, so imports from `@hexta/push-campaigns` keep working.
 - No global styles, no icon set.
 
 ## Install
@@ -19,11 +22,12 @@ them and maps its own colours onto them.
 Until it is published, build it and install the folder:
 
 ```bash
-cd clients/angular
+cd clients/core && npm ci && npm run build      # the shared core first
+cd ../angular
 npm ci
 npx ng build push-campaigns          # → dist/push-campaigns
 # in the product:
-npm install ngx-image-cropper@^9.1.7 ../path/to/clients/angular/dist/push-campaigns
+npm install ngx-image-cropper@^9.1.7 ../path/to/clients/core ../path/to/clients/angular/dist/push-campaigns
 ```
 
 ## Configure
@@ -205,7 +209,7 @@ form.
 ## Demo and tests
 
 ```bash
-cd clients/angular
+cd clients/core && npm ci && cd ../angular   # npm start / test / build build the core first
 npm ci
 npx ng serve demo                 # pretend server in the browser: projects/demo/src/app/mock-backend.ts
 npx ng test push-campaigns --watch=false

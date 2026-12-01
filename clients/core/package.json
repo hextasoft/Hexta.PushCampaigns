@@ -1,0 +1,33 @@
+{
+  "name": "@hexta/push-campaigns-core",
+  "version": "0.1.0",
+  "description": "Framework-free TypeScript for push campaigns: the HTTP shapes and a fetch client for the Hexta.PushCampaigns.AspNetCore endpoints, editor and report logic, picture planning and cropping, labels, and a browser Web Push subscribe helper.",
+  "license": "MIT",
+  "author": "HextaSoft Digital Solutions <support@hextasoft.com>",
+  "keywords": ["push", "notifications", "campaigns", "web-push", "fcm"],
+  "type": "module",
+  "sideEffects": false,
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": ["dist", "README.md"],
+  "scripts": {
+    "build": "tsup",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "jsdom": "^31.0.0",
+    "tsup": "^9.0.0",
+    "typescript": "~6.0.3",
+    "vitest": "~5.1.0"
+  }
+}

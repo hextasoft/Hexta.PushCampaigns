@@ -3,6 +3,10 @@
   "version": "0.0.0",
   "scripts": {
     "ng": "ng",
+    "core": "npm run build --prefix ../core",
+    "prestart": "npm run core",
+    "prebuild": "npm run core",
+    "pretest": "npm run core",
     "start": "ng serve",
     "build": "ng build",
     "watch": "ng build --watch --configuration development",
@@ -17,6 +21,7 @@
     "@angular/forms": "^22.2.0",
     "@angular/platform-browser": "^22.2.0",
     "@angular/router": "^22.2.0",
+    "@hexta/push-campaigns-core": "file:../core",
     "rxjs": "~7.8.0",
     "tslib": "^2.3.0"
   },

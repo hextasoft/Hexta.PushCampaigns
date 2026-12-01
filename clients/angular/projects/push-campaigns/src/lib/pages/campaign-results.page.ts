@@ -12,10 +12,22 @@ import {
   signal,
 } from '@angular/core';
 import { ActivatedRoute, RouterLink } from '@angular/router';
+import {
+  type FunnelStep,
+  RECIPIENT_STATUS_LABELS,
+  REPORT_REFRESH_MS,
+  failureReasonLabel,
+  funnel,
+  funnelStepRate,
+  isReportLive,
+  percentOf,
+  recipientReasonLabel,
+  recipientStatusLabel,
+  skipReasonLabel,
+} from '@hexta/push-campaigns-core';
 import { firstValueFrom } from 'rxjs';
 import { PushCampaignsApi } from '../api';
 import { PushConfigStore } from '../config-store';
-import { PushCampaignLabelKey } from '../labels';
 import { utcToZoned } from '../logic/time-zone';
 import { Campaign, CampaignResults, DeliveryCounts, PushPage, RecipientResult, RecipientStatus } from '../models';
 import { PushCampaignsSettings } from '../options';
@@ -24,68 +36,8 @@ import { HPC_BASE_STYLES } from '../ui/styles';
 import { HpcTabOption, HpcTabsComponent } from '../ui/tabs';
 import { REPORT_STYLES } from './campaign-results.styles';
 
-const REASON_LABELS: Record<string, PushCampaignLabelKey> = {
-  optedOut: 'reasonOptedOut',
-  notOptedIn: 'reasonNotOptedIn',
-  noDevice: 'reasonNoDevice',
-  noLanguage: 'reasonNoLanguage',
-  weeklyCap: 'reasonWeeklyCap',
-  tenantCap: 'reasonTenantCap',
-};
-
-/** The provider's error categories (failed people). Others are shown as the server names them. */
-const FAILURE_LABELS: Record<string, PushCampaignLabelKey> = {
-  tokenNotRegistered: 'failTokenNotRegistered',
-  invalidToken: 'failInvalidToken',
-  rateLimited: 'failRateLimited',
-  providerUnavailable: 'failProviderUnavailable',
-  providerRejected: 'failProviderRejected',
-  authenticationFailed: 'failAuthenticationFailed',
-  timeout: 'failTimeout',
-  notSupported: 'failNotSupported',
-  unknown: 'failUnknown',
-};
-
-const STATUS_LABELS: Record<RecipientStatus, PushCampaignLabelKey> = {
-  sent: 'recipientSent',
-  delivered: 'recipientDelivered',
-  opened: 'recipientOpened',
-  failed: 'recipientFailed',
-  skipped: 'recipientSkipped',
-};
-
-/** How often a sending campaign's report is fetched again. */
-export const REPORT_REFRESH_MS = 5000;
-
-/** `part` as a percentage of `whole`, one decimal (null when `whole` is 0). */
-export function percentOf(part: number, whole: number): number | null {
-  return whole > 0 ? Math.round((part / whole) * 1000) / 10 : null;
-}
-
-export interface FunnelStep {
-  key: 'targeted' | 'sent' | 'delivered' | 'opened';
-  count: number;
-  /** % of sent (null for targeted, or when nothing was sent). */
-  percentOfSent: number | null;
-  /** Bar width, 0–100, relative to the largest step. */
-  width: number;
-}
-
-/** Targeted → Sent → Delivered → Opened, with % of sent. */
-export function funnel(totals: CampaignResults['totals']): FunnelStep[] {
-  const steps: Pick<FunnelStep, 'key' | 'count'>[] = [
-    { key: 'targeted', count: totals.targeted },
-    { key: 'sent', count: totals.sent },
-    { key: 'delivered', count: totals.delivered },
-    { key: 'opened', count: totals.opened },
-  ];
-  const largest = Math.max(1, ...steps.map((step) => step.count));
-  return steps.map((step) => ({
-    ...step,
-    percentOfSent: step.key === 'targeted' ? null : percentOf(step.count, totals.sent),
-    width: Math.round((step.count / largest) * 100),
-  }));
-}
+// The report logic is shared with the React library (@hexta/push-campaigns-core); re-exported here as before.
+export { REPORT_REFRESH_MS, funnel, percentOf, type FunnelStep };
 
 /**
  * The delivery report: funnel, skipped and failed with reasons, by language, device and time, and the people (paged,
@@ -123,10 +75,7 @@ export class CampaignResultsPage {
     source: () => (this.results.hasValue() ? (this.results.value() ?? null) : null),
     computation: (next, previous) => next ?? previous?.value ?? null,
   });
-  protected readonly sending = computed(() => {
-    const report = this.report();
-    return !!report && (report.status === 'sending' || !!report.progress);
-  });
+  protected readonly sending = computed(() => isReportLive(this.report()));
 
   protected readonly funnelSteps = computed(() => {
     const report = this.report();
@@ -171,9 +120,9 @@ export class CampaignResultsPage {
   protected readonly statusFilter = signal<RecipientStatus | 'all'>('all');
   protected readonly statusTabs = computed<HpcTabOption<RecipientStatus | 'all'>[]>(() => [
     { value: 'all', label: this.labels.recipientsAll },
-    ...(Object.keys(STATUS_LABELS) as RecipientStatus[]).map((value) => ({
+    ...(Object.keys(RECIPIENT_STATUS_LABELS) as RecipientStatus[]).map((value) => ({
       value,
-      label: this.labels[STATUS_LABELS[value]],
+      label: recipientStatusLabel(value, this.labels),
     })),
   ]);
   protected readonly detailsPage = linkedSignal({ source: this.statusFilter, computation: () => 1 });
@@ -227,20 +176,16 @@ export class CampaignResultsPage {
   }
 
   protected reasonLabel(reason: string): string {
-    const key = REASON_LABELS[reason];
-    return key ? this.labels[key] : reason;
+    return skipReasonLabel(reason, this.labels);
   }
 
   /** A funnel step's per cent of sent, preferring the server's rates. */
   protected stepRate(step: FunnelStep, report: CampaignResults): number | null {
-    if (step.key === 'delivered') return report.totals.deliveredRate ?? step.percentOfSent;
-    if (step.key === 'opened') return report.totals.openedRate ?? step.percentOfSent;
-    return step.percentOfSent;
+    return funnelStepRate(step, report.totals);
   }
 
   protected failureLabel(reason: string): string {
-    const key = FAILURE_LABELS[reason];
-    return key ? this.labels[key] : reason;
+    return failureReasonLabel(reason, this.labels);
   }
 
   /** A rate from the server (per cent of sent), or worked out when an older server sends none. */
@@ -255,12 +200,11 @@ export class CampaignResultsPage {
   }
 
   protected statusLabel(status: RecipientStatus): string {
-    return this.labels[STATUS_LABELS[status]] ?? status;
+    return recipientStatusLabel(status, this.labels);
   }
 
   protected rowReason(row: RecipientResult): string {
-    if (!row.reason) return this.labels.dash;
-    return row.status === 'skipped' ? this.reasonLabel(row.reason) : this.failureLabel(row.reason);
+    return recipientReasonLabel(row, this.labels);
   }
 
   protected async downloadCsv(): Promise<void> {
