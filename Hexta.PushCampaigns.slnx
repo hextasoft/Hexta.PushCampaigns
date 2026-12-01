@@ -7,6 +7,7 @@
   <Folder Name="/tests/">
     <Project Path="tests/Hexta.PushCampaigns.Tests/Hexta.PushCampaigns.Tests.csproj" />
     <Project Path="tests/Hexta.PushCampaigns.Firebase.Tests/Hexta.PushCampaigns.Firebase.Tests.csproj" />
+    <Project Path="tests/Hexta.PushCampaigns.WebPush.Tests/Hexta.PushCampaigns.WebPush.Tests.csproj" />
   </Folder>
   <Folder Name="/samples/">
     <Project Path="samples/Hexta.PushCampaigns.Sample.MinimalApi/Hexta.PushCampaigns.Sample.MinimalApi.csproj" />
