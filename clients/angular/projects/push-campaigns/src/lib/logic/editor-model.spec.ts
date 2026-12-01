@@ -18,7 +18,7 @@ import {
 function filledDraft(): EditorDraft {
   const draft = emptyDraft(sampleConfig());
   draft.name = 'Pongal offer';
-  draft.content['en'] = { title: 'Happy Pongal!', body: 'Gold at 30% off', imageUrl: null, imageUrlDark: null };
+  draft.content['en'] = { title: 'Happy Pongal!', body: 'Gold at 30% off', imageUrl: null, imageKey: null, imageUrlDark: null, imageKeyDark: null };
   return draft;
 }
 
@@ -42,9 +42,10 @@ describe('editor model', () => {
     expect(draft.scheduleTime).toBe('09:00');
     expect(draft.link).toBe('plan');
 
+    // An uploaded picture goes back by its key only: the address in the response is made by the server.
     expect(toCampaignRequest(draft, config)).toEqual({
       name: campaign.name,
-      content: campaign.content,
+      content: campaign.content.map((row) => ({ ...row, imageUrl: row.imageKey ? null : row.imageUrl })),
       audience: campaign.audience,
       festival: 'pongal',
     });
@@ -55,7 +56,7 @@ describe('editor model', () => {
     const config = sampleConfig();
     let draft = filledDraft();
     draft = addLanguage(draft, 'ta', config);
-    draft.content['ta'] = { title: ' வணக்கம் ', body: 'உரை', imageUrl: null, imageUrlDark: null };
+    draft.content['ta'] = { title: ' வணக்கம் ', body: 'உரை', imageUrl: null, imageKey: null, imageUrlDark: null, imageKeyDark: null };
     draft.link = 'https://example.com/offer';
     const request = toCampaignRequest(draft, config);
     expect(request.content.map((row) => row.language)).toEqual(['en', 'ta']);
@@ -64,10 +65,32 @@ describe('editor model', () => {
       title: 'வணக்கம்',
       body: 'உரை',
       imageUrl: null,
+      imageKey: null,
+      imageUrlDark: null,
+      imageKeyDark: null,
       link: 'https://example.com/offer',
     });
     expect(request.audience).toEqual({ devices: ['android', 'ios', 'browser'], conditions: [] });
     expect(request.festival).toBeNull();
+  });
+
+  it('saves an uploaded picture by its key and an address picture by its address', () => {
+    const config = sampleConfig();
+    const draft = filledDraft();
+    draft.content['en'] = {
+      ...draft.content['en']!,
+      imageUrl: 'https://localhost:7180/push-images/a.jpg',
+      imageKey: 'campaigns/2026/12/a.jpg',
+      imageUrlDark: 'https://cdn.example.com/dark.png',
+      imageKeyDark: null,
+    };
+    const [row] = toCampaignRequest(draft, config).content;
+    expect(row).toMatchObject({
+      imageUrl: null,
+      imageKey: 'campaigns/2026/12/a.jpg',
+      imageUrlDark: 'https://cdn.example.com/dark.png',
+      imageKeyDark: null,
+    });
   });
 
   it('schedules now as a null time', () => {
@@ -88,8 +111,8 @@ describe('editor model', () => {
     const draft = filledDraft();
     draft.content['en']!.title = 'x'.repeat(66);
     draft.languages = ['en', 'hi', 'ta'];
-    draft.content['hi'] = { title: 'नमस्ते', body: '', imageUrl: null, imageUrlDark: null };
-    draft.content['ta'] = { title: '', body: 'y'.repeat(241), imageUrl: null, imageUrlDark: null };
+    draft.content['hi'] = { title: 'नमस्ते', body: '', imageUrl: null, imageKey: null, imageUrlDark: null, imageKeyDark: null };
+    draft.content['ta'] = { title: '', body: 'y'.repeat(241), imageUrl: null, imageKey: null, imageUrlDark: null, imageKeyDark: null };
     expect(validateDraft(draft, sampleConfig(), 'draft')).toEqual([
       { code: 'titleTooLong', language: 'en', used: 66, max: 65 },
       { code: 'bodyRequired', language: 'hi' },

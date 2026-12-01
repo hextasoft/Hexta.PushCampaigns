@@ -35,8 +35,17 @@ export function sampleCampaign(): Campaign {
     name: 'Pongal 2027 – Gold offer',
     status: 'draft',
     content: [
-      { language: 'en', title: 'Happy Pongal!', body: 'Gold at 30% off till 20 Jan', imageUrl: 'https://cdn.example.com/p.png', link: 'plan' },
-      { language: 'ta', title: 'பொங்கல் நல்வாழ்த்துகள்!', body: 'தங்கம் 30% தள்ளுபடி', imageUrl: null, link: 'plan' },
+      {
+        language: 'en',
+        title: 'Happy Pongal!',
+        body: 'Gold at 30% off till 20 Jan',
+        imageUrl: 'https://cdn.example.com/campaigns/2026/12/p.jpg',
+        imageKey: 'campaigns/2026/12/p.jpg',
+        imageUrlDark: null,
+        imageKeyDark: null,
+        link: 'plan',
+      },
+      { language: 'ta', title: 'பொங்கல் நல்வாழ்த்துகள்!', body: 'தங்கம் 30% தள்ளுபடி', imageUrl: null, imageKey: null, imageUrlDark: null, imageKeyDark: null, link: 'plan' },
     ],
     audience: {
       devices: ['android', 'ios'],

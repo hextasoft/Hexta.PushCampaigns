@@ -96,14 +96,37 @@ describe('PushCampaignsApi (routes and bodies of docs/http-api.md)', () => {
 
   it('uploads one picture as multipart', async () => {
     const file = new File([new Uint8Array([1, 2, 3])], 'offer.png', { type: 'image/png' });
-    const upload = firstValueFrom(api.uploadImage(file));
+    const upload = firstValueFrom(api.uploadImage(file, 'dark'));
     const request = http.expectOne({ method: 'POST', url: '/api/push/images' });
     expect(request.request.body).toBeInstanceOf(FormData);
     const form = request.request.body as FormData;
-    expect([...form.keys()]).toEqual(['file']);
+    expect([...form.keys()]).toEqual(['file', 'theme']);
     expect((form.get('file') as File).name).toBe('offer.png');
-    request.flush({ url: 'https://cdn.example.com/offer.png' });
-    expect((await upload).url).toBe('https://cdn.example.com/offer.png');
+    expect(form.get('theme')).toBe('dark');
+    request.flush({ key: 'campaigns/2026/12/o.jpg', url: 'https://cdn.example.com/offer.png', theme: 'dark', warnings: [] });
+    expect(await upload).toMatchObject({ key: 'campaigns/2026/12/o.jpg', url: 'https://cdn.example.com/offer.png' });
+  });
+
+  it('sends the sender header and extra headers when configured', () => {
+    TestBed.resetTestingModule();
+    TestBed.configureTestingModule({
+      providers: [
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        providePushCampaigns({ apiBaseUrl: '/api/push', sender: 'tenant', senderHeader: true, headers: { 'X-Dev-User': 'p01' } }),
+      ],
+    });
+    const withHeaders = TestBed.inject(PushCampaignsApi);
+    const controller = TestBed.inject(HttpTestingController);
+    void firstValueFrom(withHeaders.cancel('c-1'));
+    const request = controller.expectOne('/api/push/campaigns/c-1/cancel');
+    expect(request.request.headers.get('X-Push-Sender')).toBe('tenant');
+    expect(request.request.headers.get('X-Dev-User')).toBe('p01');
+    expect(withHeaders.read('/api/push/config')).toEqual({
+      url: '/api/push/config',
+      headers: { 'X-Dev-User': 'p01', 'X-Push-Sender': 'tenant' },
+    });
+    request.flush(null);
   });
 });
 

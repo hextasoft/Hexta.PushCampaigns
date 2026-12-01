@@ -155,7 +155,7 @@ export class ConditionEditorComponent {
   private readonly remoteOptions = httpResource<PushOption[]>(() => {
     const dimension = this.dimension();
     if (dimension.type !== 'multiSelect' && dimension.type !== 'choice') return undefined;
-    return this.api.dimensionOptionsUrl(dimension.key);
+    return this.api.read(this.api.dimensionOptionsUrl(dimension.key));
   });
 
   protected readonly options = computed<PushOption[]>(() => {

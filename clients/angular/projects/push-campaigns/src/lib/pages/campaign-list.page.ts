@@ -83,16 +83,16 @@ type StatusTab = CampaignStatus | 'all';
                       @if (campaign.status === 'draft' || campaign.status === 'scheduled') {
                         <a class="hpc-btn hpc-btn--sm" [routerLink]="[campaign.id]">{{ labels.actionEdit }}</a>
                       }
-                      @if (campaign.status === 'sent' || campaign.status === 'sending') {
+                      @if (hasSent(campaign)) {
                         <a class="hpc-btn hpc-btn--sm" [routerLink]="[campaign.id, 'results']">{{ labels.actionResults }}</a>
                       }
                       <button type="button" class="hpc-btn hpc-btn--sm" [disabled]="busyId() === campaign.id" (click)="duplicate(campaign)">
                         {{ isPast(campaign) ? labels.actionUseAgain : labels.actionDuplicate }}
                       </button>
                       @if (campaign.status === 'scheduled' || campaign.status === 'sending') {
-                        <button type="button" class="hpc-btn hpc-btn--sm" [disabled]="busyId() === campaign.id" (click)="cancel(campaign)">{{ labels.actionCancel }}</button>
+                        <button type="button" class="hpc-btn hpc-btn--sm" [disabled]="busyId() === campaign.id" (click)="cancel(campaign)">{{ campaign.status === 'sending' || campaign.sent > 0 ? labels.actionCancel : labels.actionCancelScheduled }}</button>
                       }
-                      @if (campaign.status === 'draft' || campaign.status === 'cancelled') {
+                      @if (campaign.status === 'draft' || (campaign.status === 'cancelled' && !campaign.sent)) {
                         <button type="button" class="hpc-btn hpc-btn--sm danger" [disabled]="busyId() === campaign.id" (click)="remove(campaign)">{{ labels.actionDelete }}</button>
                       }
                     </div>
@@ -158,13 +158,15 @@ export class CampaignListPage {
 
   protected readonly campaigns = httpResource<PushPage<CampaignListItem>>(() => ({
     url: this.api.url('/campaigns'),
+    headers: this.settings.headers,
     params: this.api.listParams(this.status() === 'all' ? null : (this.status() as CampaignStatus), this.page(), this.pageSize),
   }));
   protected readonly rows = computed(() => (this.campaigns.hasValue() ? (this.campaigns.value()?.items ?? []) : []));
   protected readonly total = computed(() => (this.campaigns.hasValue() ? (this.campaigns.value()?.total ?? 0) : 0));
 
   protected primaryLink(campaign: CampaignListItem): unknown[] {
-    return campaign.status === 'sent' || campaign.status === 'sending' ? [campaign.id, 'results'] : [campaign.id];
+    // A scheduled campaign that already reached some people (others held by quiet hours) opens its report too.
+    return this.hasSent(campaign) ? [campaign.id, 'results'] : [campaign.id];
   }
 
   protected hasSent(campaign: CampaignListItem): boolean {

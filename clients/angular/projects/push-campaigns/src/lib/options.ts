@@ -24,10 +24,20 @@ export interface PushConfirmRequest {
 }
 
 export interface PushCampaignsOptions {
-  /** Where the product mounted the endpoints, e.g. `/api/push` (no trailing slash needed). */
+  /**
+   * Where the product mounted the endpoints, e.g. `/api/push` (no trailing slash needed). A product with one mapping
+   * per kind of sender (`/api/admin/push`, `/api/shop/push`) picks the sender by this prefix.
+   */
   apiBaseUrl: string;
-  /** Which sender these pages are for. Changes wording only; the server decides what the caller may do. */
+  /** Which sender these pages are for. Changes wording, and the header below when it is on. */
   sender: PushSenderKind;
+  /**
+   * Send `X-Push-Sender: <sender>` with every request. Needed only when one mapping serves both kinds of sender and
+   * the person signed in is both (a platform admin who also owns a shop). Default false.
+   */
+  senderHeader?: boolean;
+  /** Extra headers for every request, for example a development sign-in. */
+  headers?: Record<string, string>;
   /**
    * Turns a configured link into what the editor shows ("Opens …") and what the preview links to. By default the
    * link's path is shown as it is.
@@ -56,7 +66,10 @@ export interface PushCampaignsOptions {
    * `[{ token: 'FirstName', sample: 'Priya' }]`; `[]` hides the hint.
    */
   tokens?: PushToken[];
-  /** From this many people up, the send confirmation is a warning. Default 1,000. */
+  /**
+   * From this many people up, the send confirmation is a warning. Default: the server's `confirmAudienceAbove`, else
+   * 1,000.
+   */
   largeAudience?: number;
   /** Delay before the audience is counted again after a change. Default 400 ms. */
   audienceCountDebounceMs?: number;
@@ -128,6 +141,13 @@ export class PushCampaignsSettings {
 
   get largeAudience(): number {
     return this.options.largeAudience ?? 1000;
+  }
+
+  /** Headers every request carries: the sender header when it is on, and any extra headers. */
+  get headers(): Record<string, string> {
+    const headers: Record<string, string> = { ...(this.options.headers ?? {}) };
+    if (this.options.senderHeader) headers['X-Push-Sender'] = this.options.sender;
+    return headers;
   }
 
   get audienceCountDebounceMs(): number {

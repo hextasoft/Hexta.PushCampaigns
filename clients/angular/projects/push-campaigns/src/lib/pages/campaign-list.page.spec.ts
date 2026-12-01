@@ -70,7 +70,7 @@ describe('CampaignListPage', () => {
     expect(text()).toContain('169 (18%)');
     expect(button('Delete', 'Come back')).toBeTruthy();
     expect(button('Delete', 'Diwali offer')).toBeUndefined();
-    expect(button('Cancel sending', 'New themes')).toBeTruthy();
+    expect(button('Cancel', 'New themes')).toBeTruthy();
     expect(harness.routeNativeElement!.querySelector('a[href="/campaigns/1/results"]')).toBeTruthy();
     expect(harness.routeNativeElement!.querySelector('a[href="/campaigns/3"]')).toBeTruthy();
   });
@@ -108,7 +108,7 @@ describe('CampaignListPage', () => {
   it('cancels a scheduled campaign after confirming', async () => {
     http.expectOne((request) => request.url === '/api/push/campaigns').flush({ items: rows, total: 3, page: 1, pageSize: 20 });
     await settle();
-    button('Cancel sending', 'New themes').click();
+    button('Cancel', 'New themes').click();
     await settle();
     expect(asked[0]?.title).toBe('Cancel this campaign?');
     http.expectOne({ method: 'POST', url: '/api/push/campaigns/2/cancel' }).flush(null);

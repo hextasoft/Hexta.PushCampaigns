@@ -48,14 +48,16 @@ export const appConfig: ApplicationConfig = {
 
 | Option | Default | What it does |
 |---|---|---|
-| `apiBaseUrl` | (required) | Prefix of every route, e.g. `/api/push`. A trailing slash is fine. |
-| `sender` | (required) | `'platform'` (the product's own users) or `'tenant'` (a business's customers). Changes wording. |
+| `apiBaseUrl` | (required) | Prefix of every route, e.g. `/api/push`. A trailing slash is fine. With one mapping per kind of sender (`/api/admin/push`, `/api/shop/push`) this prefix picks the sender. |
+| `sender` | (required) | `'platform'` (the product's own users) or `'tenant'` (a business's customers). Changes wording, and the header below. |
+| `senderHeader` | `false` | Sends `X-Push-Sender: platform` or `tenant` with every request. Needed only when one mapping serves both kinds and the person is both a platform admin and a shop owner. |
+| `headers` | none | Extra headers for every request (for example the sample host's development sign-in `X-Dev-User`). The product's own sign-in interceptor still applies. |
 | `linkResolver` | the link's `path` | `(link) => string`: what "Opens …" shows for a configured link, e.g. a full address. |
 | `labels` | English | Any UI text, by key (see `DEFAULT_PUSH_CAMPAIGN_LABELS`). `{placeholders}` are filled in. |
 | `dateFormat` | `d MMM y, h:mm a` style | `Intl.DateTimeFormatOptions`, or `(utcIso, timeZone) => string`. Times are always shown in the time zone from `GET /config`. |
 | `locale` | browser | Locale for numbers and dates (`'en-IN'` gives 12,34,567). |
 | `tokens` | `[{ token: 'FirstName', sample: 'Priya' }]` | Personalisation tokens the server fills in; the preview shows the sample. `[]` hides the hint. |
-| `largeAudience` | 1,000 | From this many people up, the send confirmation is a warning ("Send to about 12,480 people?"). |
+| `largeAudience` | the server's `confirmAudienceAbove`, else 1,000 | Above this many people the send confirmation is a warning ("Send to about 12,480 people?"). |
 | `festivalStatesDimension` | `'state'` | The dimension whose values are the festival calendar's state codes; `null` = never preselect. |
 | `festivalDaysAhead` | 60 | How far ahead festival ideas reach. |
 | `confirm` | built-in `<dialog>` | `(request) => Promise<boolean>` to use the product's own confirmation dialog. |
@@ -111,7 +113,9 @@ Also exported: `PushPreviewComponent`, `AudienceBuilderComponent`, `ImagePickerC
   mode fall back to the light one). JPEG, PNG or WebP within `image.maxBytes`. A picture of exactly 1024 × 512 (for
   2:1) is uploaded as it is; a larger picture of the right shape is scaled on a canvas; anything else opens a cropper
   locked to the shape whose result is 1024 wide. Scaled and cropped pictures are JPEG, with the quality stepped down
-  (0.92 → 0.5) until they fit the size limit. Uploads go to `POST /images`; a refusal is shown as the server words it.
+  (0.92 → 0.5) until they fit the size limit. Uploads go to `POST /images` with the theme; the campaign keeps the
+  picture store's key (`imageKey`, `imageKeyDark`) and the preview shows the returned address. The server's warnings
+  (for example a shape other than 2:1) are shown with the upload notice; a refusal is shown as the server words it.
   A language without its own picture uses the default language's, and the preview says so.
 - **Link**: a configured link, a full `https://` address, or nothing (the app's home screen); one link for all languages.
 - **Who gets it**: devices from `config.devices`, then one condition per dimension: multiSelect *is any of* / *is none
@@ -125,15 +129,23 @@ Also exported: `PushPreviewComponent`, `AudienceBuilderComponent`, `ImagePickerC
 - **Preview**: Android, iPhone and browser, in light or dark mode (showing the matching picture), in the language's
   direction, with `{FirstName}` shown as the sample name and a hint listing the tokens.
 - **Before sending**: the audience estimate is on screen, *Send a test to me* sends to the editor's own devices (not
-  counted), and *Send* / *Schedule* always asks first, stating the number of people (as a warning from
-  `largeAudience` up).
+  counted), and *Send* / *Schedule* always asks first, stating the number of people (as a warning above
+  `largeAudience`). When the server counts more than its `confirmAudienceAbove` it answers 409 with
+  `{ confirmationNeeded, people, devices }`; the page asks again with the server's numbers and, on yes, sends
+  `"confirm": true`.
+- **Who and when**: "Created by …" and "Scheduled by …"; a scheduled campaign held for people in their quiet hours
+  says until when (`notBeforeUtc`).
 
 ## The delivery report
 
 - **Funnel**: Targeted → Sent → Delivered → Opened, with counts and % of sent; "did the action" when the server reports
   it. Under Delivered: iPhone delivery is best-effort (only counted when the phone reports it).
-- **Skipped** and **Failed**, each with its reasons and counts (opted out, no device, quiet hours, weekly cap, no text in
-  their language; provider errors for failures).
+- **Skipped** and **Failed**, each with its reasons and counts (skipped: opted out, never opted in, no device, no device
+  in the chosen languages, weekly cap, shop's weekly cap; failed: the provider's error categories in plain words, and
+  unknown categories as the server names them). Quiet hours hold people rather than skip them: while a campaign waits,
+  the report says when sending continues (`state: "waiting"`, `nextAtUtc`).
+- **Rates**: delivered % and opened % (of sent) per language and device, from the server's rates; "Reached n of N".
+- **Archived** reports (older than the server's keep period) say that only the totals are left.
 - **Breakdowns** by language, by device, and over time by day or hour (hours in the configured time zone): tables with
   bars drawn in the theme colours, so they read the same to screen readers and work in dark mode.
 - **People**: paged, filtered by status (sent, delivered, opened, failed, skipped), showing name or reference only,
@@ -200,36 +212,45 @@ npx ng test push-campaigns --watch=false
 npx ng build push-campaigns
 ```
 
+Against the campaigns sample host (`samples/Hexta.PushCampaigns.Sample.Campaigns`, `dotnet run`), open the demo once
+with the server's mount; the choice is kept for the browser tab:
+
+- http://localhost:4200/?api=http://localhost:5180/api/push (platform editor)
+- http://localhost:4200/?api=http://localhost:5180/api/shop/push&sender=tenant (the shop's editor)
+- add `&devUser=p01` to act as a seeded person, `&senderHeader=1` to send `X-Push-Sender`; `?api=mock` goes back to
+  the pretend server.
+
 ## What changed from the ZippDrive originals
 
 - `notification-image-picker`: signals and `input()`/`output()` instead of decorators and `ChangeDetectorRef`;
   limits from `GET /config` (max bytes, aspect ratio) instead of fixed constants; uploads to `POST /images` (one file →
-  `{ url }`) instead of ZippDrive's own upload with object paths and slugs; messages shown inline and announced instead
+  `{ key, url }`) instead of ZippDrive's own upload with object paths and slugs; messages shown inline and announced instead
   of the alert service; the canvas output steps the JPEG quality down until it fits instead of refusing; transparent
   PNGs are painted on white before JPEG encoding; ngx-image-cropper 9 (standalone `ImageCropperComponent`) instead of 7
   (`ImageCropperModule`); `onlyScaleDown` is off so small pictures still come out 1024 wide; all text is in `labels`.
 - Send page preview: a standalone component with Android, iPhone and browser mock-ups (ZippDrive has one), the light/
   dark toggle as `aria-pressed` buttons, tokens configurable (`tokens`), and right-to-left text.
 
-## Contract notes
+## Contract
 
-Points docs/http-api.md leaves open, or that these pages need beyond it; the server is being extended alongside:
+The pages follow docs/http-api.md as built (phase 7). Points worth knowing:
 
 - Lists are `{ items, total, page, pageSize }` (`GET /campaigns`, and `GET …/results?details=true&status=&page=`).
-- `GET /config` → `languages[].direction` (`Ltr` / `Rtl`, optional).
-- Content rows may carry `imageUrlDark` (sent only when set).
-- `GET …/results` is the delivery report: `{ status, progress: { done, total } | null, totals: { targeted, sent,
-  delivered, opened, failed, skipped, actions? }, skippedByReason[], failedByReason[], byLanguage[], byDevice[],
-  byDay[], byHour[] }`, with skip reasons `optedOut`, `notOptedIn`, `noDevice`, `quietHours`, `weeklyCap`,
-  `tenantCap`, `noLanguageText`. People rows are `{ name, reference, status, reason, device, language, atUtc }`.
+- `GET /config` → `languages[].direction` is `ltr` or `rtl` (any case; worked out from the tag when missing).
+- Content rows send `imageKey` / `imageKeyDark` for uploaded pictures and `imageUrl` / `imageUrlDark` only for
+  https addresses without a key; responses fill `imageUrl` from the key.
+- `POST …/schedule` takes `{ sendAtUtc, confirm? }`; 409 with `confirmationNeeded` asks for `"confirm": true`.
+- The delivery report carries `state`, `nextAtUtc`, `archived`, rates per slice, and skip reasons `optedOut`,
+  `notOptedIn`, `noDevice`, `noLanguage`, `weeklyCap`, `tenantCap`. People rows are `{ name, reference, status,
+  reason, device, devices, language, atUtc }`.
 - `GET …/results.csv` returns the people as CSV (names and references only).
 - `POST /campaigns` and `PUT /campaigns/{id}` take `{ name, content, audience, festival }`; the send time goes only
   through `POST …/schedule`.
 - A choice condition is `{ key, op: "eq", values: [one value] }`.
-- `POST /images` takes the file in a form field named `file`.
-- Text limits are counted in characters people see; the server should count the same way (grapheme clusters).
-- `{FirstName}` (and any configured token) is filled in by the server per person.
-- `POST …/duplicate` copies text, pictures (both modes), link and audience.
+- `POST /images` takes the file in a form field named `file` and `theme` (`light` or `dark`).
+- Text limits are counted in characters people see; the server counts the same way (text elements).
+- `{FirstName}` (and any configured word) is filled in by the server per person.
+- `POST …/duplicate` copies text, pictures (both modes), link, audience and festival.
 
 ## Licence
 

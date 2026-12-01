@@ -24,17 +24,27 @@ const config: PushEditorConfig = {
   timeZone: 'Asia/Kolkata',
   quietHours: { from: '21:00', to: '09:00' },
   weeklyCap: 2,
+  weeklyCapPerTenant: null,
   defaultLanguage: 'en',
   languages: [
-    { code: 'en', name: 'English' },
-    { code: 'hi', name: 'हिन्दी' },
-    { code: 'ta', name: 'தமிழ்' },
-    { code: 'ar', name: 'العربية', direction: 'Rtl' },
-    { code: 'zh', name: '中文' },
-    { code: 'es', name: 'Español' },
+    { code: 'en', name: 'English', direction: 'ltr' },
+    { code: 'hi', name: 'हिन्दी', direction: 'ltr' },
+    { code: 'ta', name: 'தமிழ்', direction: 'ltr' },
+    { code: 'ar', name: 'العربية', direction: 'rtl' },
+    { code: 'zh', name: '中文', direction: 'ltr' },
+    { code: 'es', name: 'Español', direction: 'ltr' },
   ],
   text: { titleMax: 65, bodyMax: 240 },
-  image: { maxBytes: 1048576, aspectRatio: '2:1' },
+  image: {
+    maxBytes: 1048576,
+    maxUploadBytes: 10485760,
+    aspectRatio: '2:1',
+    recommendedWidth: 1024,
+    recommendedHeight: 512,
+    types: ['image/jpeg', 'image/png', 'image/webp'],
+    upload: true,
+    processed: true,
+  },
   devices: ['android', 'ios', 'browser'],
   dimensions: [
     { key: 'state', label: 'States', type: 'multiSelect' },
@@ -49,6 +59,9 @@ const config: PushEditorConfig = {
     { key: 'plan', label: 'Plan & billing', path: '/business/plan' },
     { key: 'whatsNew', label: 'What’s new', path: '/business/whats-new' },
   ],
+  personalisation: [{ token: 'FirstName', fallback: 'there', fallbacks: { ta: 'நண்பரே' } }],
+  confirmAudienceAbove: 1000,
+  festivals: true,
 };
 
 const options: Record<string, PushOption[]> = {
@@ -92,6 +105,22 @@ interface Stored extends Campaign {
   createdAtUtc: string;
 }
 
+/** Uploaded pictures by key, as data URLs (the server keeps files and makes addresses when it sends). */
+const pictures = new Map<string, string>();
+let nextPicture = 1;
+
+/** Responses fill `imageUrl` from the key, as the server does. */
+function withAddresses(campaign: Stored): Stored {
+  return {
+    ...campaign,
+    content: campaign.content.map((row) => ({
+      ...row,
+      imageUrl: (row.imageKey && pictures.get(row.imageKey)) || row.imageUrl || null,
+      imageUrlDark: (row.imageKeyDark && pictures.get(row.imageKeyDark)) || row.imageUrlDark || null,
+    })),
+  };
+}
+
 let nextId = 4;
 const campaigns: Stored[] = [
   {
@@ -107,6 +136,9 @@ const campaigns: Stored[] = [
     sentAtUtc: '2026-11-08T04:30:00Z',
     festival: 'diwali',
     createdAtUtc: '2026-11-01T10:00:00Z',
+    createdBy: 'admin',
+    scheduledBy: 'admin',
+    targeted: 3120,
   },
   {
     id: '2',
@@ -115,8 +147,11 @@ const campaigns: Stored[] = [
     content: [{ language: 'en', title: 'Fresh invoice themes', body: 'Five new themes for your bills. Try them today.', imageUrl: null, link: 'whatsNew' }],
     audience: { devices: ['android', 'ios'], conditions: [{ key: 'lastActive', op: 'withinDays', days: 30 }] },
     scheduledAtUtc: '2026-12-05T04:30:00Z',
+    notBeforeUtc: '2026-12-05T04:30:00Z',
     festival: null,
     createdAtUtc: '2026-11-28T10:00:00Z',
+    createdBy: 'admin',
+    scheduledBy: 'admin',
   },
   {
     id: '3',
@@ -127,6 +162,7 @@ const campaigns: Stored[] = [
     scheduledAtUtc: null,
     festival: null,
     createdAtUtc: '2026-11-30T10:00:00Z',
+    createdBy: 'admin',
   },
 ];
 
@@ -157,6 +193,7 @@ function listItem(campaign: Stored): CampaignListItem {
     sentAtUtc: campaign.sentAtUtc ?? null,
     audienceCount: audience,
     sent,
+    delivered: Math.round(sent * 0.92),
     opened: Math.round(sent * 0.18),
   };
 }
@@ -179,30 +216,59 @@ function results(campaign: Stored): CampaignResults {
       progress = null;
     }
   }
-  const counts = (share: number) => ({
-    sent: Math.round(sent * share),
-    delivered: Math.round(sent * share * 0.92),
-    failed: Math.round(sent * share * 0.01),
-    opened: Math.round(sent * share * 0.18),
-  });
+  const rate = (part: number, whole: number) => (whole ? Math.round((part / whole) * 1000) / 10 : null);
+  const counts = (share: number) => {
+    const slice = Math.round(sent * share);
+    const delivered = Math.round(slice * 0.92);
+    const opened = Math.round(slice * 0.18);
+    return {
+      sent: slice,
+      delivered,
+      failed: Math.round(slice * 0.01),
+      opened,
+      deliveredRate: rate(delivered, slice),
+      openedRate: rate(opened, slice),
+    };
+  };
+  const waiting = campaign.status === 'scheduled' && !!campaign.notBeforeUtc;
+  const state: CampaignResults['state'] = progress
+    ? 'sending'
+    : waiting
+      ? 'waiting'
+      : campaign.status === 'sent'
+        ? 'done'
+        : campaign.status === 'scheduled'
+          ? 'queued'
+          : campaign.status === 'cancelled'
+            ? 'cancelled'
+            : 'draft';
   const skipped = progress ? 0 : Math.round(sent * 0.1);
+  const actions = Math.round(sent * 0.03);
   return {
     status: campaign.status,
     progress,
-    totals: { ...counts(1), targeted: progress ? targeted : sent + skipped, skipped, actions: Math.round(sent * 0.03) },
+    state,
+    nextAtUtc: waiting ? (campaign.notBeforeUtc ?? null) : null,
+    archived: false,
+    totals: {
+      ...counts(1),
+      targeted: progress ? targeted : sent + skipped,
+      skipped,
+      actions,
+      actionsByName: actions ? { 'plan-paid': actions } : {},
+    },
     skippedByReason: skipped
       ? [
           { reason: 'optedOut', count: Math.round(sent * 0.05) },
           { reason: 'noDevice', count: Math.round(sent * 0.02) },
-          { reason: 'quietHours', count: Math.round(sent * 0.01) },
           { reason: 'weeklyCap', count: Math.round(sent * 0.015) },
-          { reason: 'noLanguageText', count: Math.round(sent * 0.005) },
+          { reason: 'noLanguage', count: Math.round(sent * 0.005) },
         ]
       : [],
     failedByReason: sent
       ? [
-          { reason: 'Not registered', count: Math.round(sent * 0.007) },
-          { reason: 'Message too big', count: Math.round(sent * 0.003) },
+          { reason: 'tokenNotRegistered', count: Math.round(sent * 0.007) },
+          { reason: 'providerRejected', count: Math.round(sent * 0.003) },
         ]
       : [],
     byLanguage: [
@@ -234,11 +300,12 @@ const people: RecipientResult[] = Array.from({ length: 57 }, (_, index) => {
     status,
     reason:
       status === 'failed'
-        ? 'Not registered'
+        ? 'tokenNotRegistered'
         : status === 'skipped'
           ? (['optedOut', 'weeklyCap', 'noDevice'] as const)[index % 3]!
           : null,
     device: (['android', 'ios', 'browser'] as const)[index % 3]!,
+    devices: [(['android', 'ios', 'browser'] as const)[index % 3]!],
     language: index % 2 ? 'hi' : 'en',
     atUtc: status === 'skipped' ? null : '2026-11-08T04:31:00Z',
   };
@@ -255,12 +322,22 @@ function csv(): string {
   const lines = people.map((row) =>
     [row.name ?? '', row.reference ?? '', row.status, row.reason ?? '', row.device ?? '', row.language ?? ''].join(','),
   );
-  return ['name,reference,status,reason,device,language', ...lines].join('\n');
+  return ['Name,Reference,Status,Reason,Device,Language', ...lines].join('\n');
 }
 
-function problem(status: number, title: string, errors?: Record<string, string[]>): Observable<never> {
+function problem(
+  status: number,
+  title: string,
+  errors?: Record<string, string[]>,
+  extensions: Record<string, unknown> = {},
+): Observable<never> {
   return throwError(
-    () => new HttpErrorResponse({ status, statusText: title, error: { type: 'about:blank', title, status, errors } }),
+    () =>
+      new HttpErrorResponse({
+        status,
+        statusText: title,
+        error: { type: 'about:blank', title, status, detail: title, errors, ...extensions },
+      }),
   );
 }
 
@@ -291,9 +368,20 @@ function handle(request: HttpRequest<unknown>): Observable<HttpResponse<unknown>
   if (request.method === 'GET' && path === '/festivals') return ok(festivals[Number(query('year'))] ?? []);
   if (request.method === 'POST' && path === '/audience/count') return ok(countFor(request.body as AudienceCountRequest));
   if (request.method === 'POST' && path === '/images') {
-    const file = (request.body as FormData).get('file') as File | null;
+    const form = request.body as FormData;
+    const file = form.get('file') as File | null;
     if (!file) return problem(400, 'One picture file is needed.');
-    return from(readAsDataUrl(file)).pipe(mergeMap((url) => ok({ url })));
+    const theme = form.get('theme') === 'dark' ? 'dark' : 'light';
+    return from(readAsDataUrl(file)).pipe(
+      mergeMap((url) => {
+        const key = `campaigns/demo/${nextPicture++}.jpg`;
+        pictures.set(key, url);
+        return ok(
+          { key, url, width: 1024, height: 512, bytes: file.size, contentType: 'image/jpeg', theme, warnings: [] },
+          201,
+        );
+      }),
+    );
   }
 
   if (path === '/campaigns' && request.method === 'GET') {
@@ -315,9 +403,10 @@ function handle(request: HttpRequest<unknown>): Observable<HttpResponse<unknown>
       status: 'draft',
       scheduledAtUtc: null,
       createdAtUtc: new Date().toISOString(),
+      createdBy: 'admin',
     };
     campaigns.push(campaign);
-    return ok(campaign, 201);
+    return ok(withAddresses(campaign), 201);
   }
 
   if (request.method === 'GET' && /^\/campaigns\/[^/]+\/results\.csv$/.test(path)) {
@@ -328,11 +417,11 @@ function handle(request: HttpRequest<unknown>): Observable<HttpResponse<unknown>
     const campaign = find(decodeURIComponent(match[1]!));
     if (!campaign) return problem(404, 'No such campaign.');
     const action = match[2];
-    if (!action && request.method === 'GET') return ok(campaign);
+    if (!action && request.method === 'GET') return ok(withAddresses(campaign));
     if (!action && request.method === 'PUT') {
       if (campaign.status !== 'draft' && campaign.status !== 'scheduled') return problem(409, 'The campaign is sending.');
       Object.assign(campaign, request.body as CampaignRequest);
-      return ok(campaign);
+      return ok(withAddresses(campaign));
     }
     if (!action && request.method === 'DELETE') {
       if (campaign.status !== 'draft' && campaign.status !== 'cancelled') return problem(409, 'Only drafts and cancelled campaigns can be deleted.');
@@ -340,14 +429,25 @@ function handle(request: HttpRequest<unknown>): Observable<HttpResponse<unknown>
       return of(new HttpResponse({ status: 204 }));
     }
     if (action === 'schedule' && request.method === 'POST') {
-      const { sendAtUtc } = request.body as ScheduleRequest;
+      const { sendAtUtc, confirm } = request.body as ScheduleRequest;
+      const estimate = countFor(campaign.audience);
+      if (!confirm && estimate.people > (config.confirmAudienceAbove ?? 1000)) {
+        const detail = `This campaign reaches about ${estimate.people} people. Send again with "confirm": true to schedule it.`;
+        return problem(409, detail, undefined, {
+          confirmationNeeded: true,
+          people: estimate.people,
+          devices: estimate.devices,
+        });
+      }
       campaign.status = sendAtUtc ? 'scheduled' : 'sending';
       campaign.scheduledAtUtc = sendAtUtc ?? new Date().toISOString();
-      return ok(campaign);
+      campaign.scheduledBy = 'admin';
+      campaign.targeted = estimate.people;
+      return ok(withAddresses(campaign));
     }
     if (action === 'cancel' && request.method === 'POST') {
       campaign.status = 'cancelled';
-      return ok(campaign);
+      return ok(withAddresses(campaign));
     }
     if (action === 'duplicate' && request.method === 'POST') {
       const copy: Stored = {
@@ -357,12 +457,16 @@ function handle(request: HttpRequest<unknown>): Observable<HttpResponse<unknown>
         status: 'draft',
         scheduledAtUtc: null,
         sentAtUtc: null,
+        notBeforeUtc: null,
+        scheduledBy: null,
+        targeted: null,
         createdAtUtc: new Date().toISOString(),
+        createdBy: 'admin',
       };
       campaigns.push(copy);
-      return ok(copy, 201);
+      return ok(withAddresses(copy), 201);
     }
-    if (action === 'test' && request.method === 'POST') return ok({ devices: 2, sent: 2, failed: 0 });
+    if (action === 'test' && request.method === 'POST') return ok({ devices: 2, sent: 2, failed: 0, error: null });
     if (action === 'results' && request.method === 'GET') {
       return query('details') === 'true' ? ok(details(Number(query('page') ?? 1), query('status'))) : ok(results(campaign));
     }

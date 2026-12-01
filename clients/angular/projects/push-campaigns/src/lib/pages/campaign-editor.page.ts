@@ -40,11 +40,11 @@ import {
 } from '../logic/editor-model';
 import { applyFestival, festivalYears, upcomingFestivals } from '../logic/festivals';
 import { displayClockTime, utcToZoned } from '../logic/time-zone';
-import { AudienceCount, Campaign, Festival, PushDeviceKind } from '../models';
+import { AudienceCount, Campaign, Festival, PushDeviceKind, ScheduleRequest } from '../models';
 import { PushCampaignsSettings } from '../options';
 import { HasUnsavedChanges } from '../unsaved-changes';
 import { PushConfirmService } from '../ui/confirm';
-import { isConflict, problemMessages } from '../ui/problem';
+import { confirmationNeeded, isConflict, problemMessages } from '../ui/problem';
 import { HPC_BASE_STYLES } from '../ui/styles';
 import { HpcTabOption, HpcTabsComponent } from '../ui/tabs';
 import { EDITOR_STYLES } from './campaign-editor.styles';
@@ -85,12 +85,14 @@ export class CampaignEditorPage implements HasUnsavedChanges {
 
   private readonly campaignResource = httpResource<Campaign>(() => {
     const id = this.routeId();
-    return id ? this.api.campaignUrl(id) : undefined;
+    return id ? this.api.read(this.api.campaignUrl(id)) : undefined;
   });
 
   protected readonly config = this.store.config;
   protected readonly draft = signal<EditorDraft | null>(null);
   protected readonly status = signal<Campaign['status']>('draft');
+  /** Who made and scheduled the campaign, and when quiet hours hold it (from the server). */
+  protected readonly info = signal<Pick<Campaign, 'createdBy' | 'scheduledBy' | 'notBeforeUtc' | 'targeted'> | null>(null);
   private readonly savedFingerprint = signal<string | null>(null);
 
   protected readonly loadError = computed(
@@ -112,11 +114,11 @@ export class CampaignEditorPage implements HasUnsavedChanges {
 
   private readonly years = computed(() => festivalYears(this.today(), this.settings.festivalDaysAhead));
   private readonly festivalsThisYear = httpResource<Festival[]>(() =>
-    this.config() ? this.api.festivalsUrl(this.years()[0]!) : undefined,
+    this.config() ? this.api.read(this.api.festivalsUrl(this.years()[0]!)) : undefined,
   );
   private readonly festivalsNextYear = httpResource<Festival[]>(() => {
     const next = this.years()[1];
-    return this.config() && next ? this.api.festivalsUrl(next) : undefined;
+    return this.config() && next ? this.api.read(this.api.festivalsUrl(next)) : undefined;
   });
   protected readonly festivals = computed(() =>
     upcomingFestivals(
@@ -159,7 +161,9 @@ export class CampaignEditorPage implements HasUnsavedChanges {
     () => this.draft()?.content[this.activeLanguage()] ?? emptyContent(),
   );
   /** Preview: the active language; a language without its own picture shows the default language's (and says so). */
-  protected readonly previewContent = computed<ContentDraft & { imageNote: string | null }>(() => {
+  protected readonly previewContent = computed<
+    Pick<ContentDraft, 'title' | 'body' | 'imageUrl' | 'imageUrlDark'> & { imageNote: string | null }
+  >(() => {
     const active = this.activeContent();
     const config = this.config();
     const fallback = config ? this.draft()?.content[config.defaultLanguage] : undefined;
@@ -227,6 +231,7 @@ export class CampaignEditorPage implements HasUnsavedChanges {
         untracked(() => {
           this.campaignId.set(campaign.id);
           this.status.set(campaign.status);
+          this.info.set(campaign);
         });
       } else {
         draft = emptyDraft(config);
@@ -386,8 +391,11 @@ export class CampaignEditorPage implements HasUnsavedChanges {
     if (!draft || !config || !this.check('send')) return;
     const schedule = toScheduleRequest(draft, config)!;
     const people = this.audienceCount()?.people ?? null;
-    const large = people !== null && people >= this.settings.largeAudience;
-    const confirmed = await this.confirm.ask(
+    const threshold = this.settings.options.largeAudience ?? config.confirmAudienceAbove ?? this.settings.largeAudience;
+    const large = people !== null && people > threshold;
+    // Above the threshold the server answers 409 with its own fresh numbers and that is the one dialog asked
+    // (scheduleWithConfirmation); asking here as well would mean two dialogs with possibly different counts.
+    const confirmed = large || await this.confirm.ask(
       schedule.sendAtUtc
         ? {
             title: this.labels.scheduleTitle,
@@ -412,7 +420,8 @@ export class CampaignEditorPage implements HasUnsavedChanges {
     this.busy.set('send');
     try {
       if (!(await this.persist())) return;
-      const campaign = await firstValueFrom(this.api.schedule(this.campaignId()!, schedule));
+      const campaign = await this.scheduleWithConfirmation(schedule);
+      if (!campaign) return;
       this.status.set(campaign?.status ?? 'scheduled');
       this.savedFingerprint.set(draftFingerprint(this.draft()!, config));
       await this.router.navigate(['..'], { relativeTo: this.route, state: { pushCampaignsNotice: schedule.sendAtUtc ? this.labels.scheduled : this.labels.sendingQueued } });
@@ -420,6 +429,36 @@ export class CampaignEditorPage implements HasUnsavedChanges {
       this.showServerError(error);
     } finally {
       this.busy.set(null);
+    }
+  }
+
+  /**
+   * Schedules; when the server says the audience is large enough to need confirming (409 with
+   * `confirmationNeeded`), asks with the server's own numbers and sends again with `confirm: true`. Null when the
+   * person said no.
+   */
+  private async scheduleWithConfirmation(schedule: ScheduleRequest): Promise<Campaign | null> {
+    const config = this.config()!;
+    try {
+      return await firstValueFrom(this.api.schedule(this.campaignId()!, schedule));
+    } catch (error) {
+      const needed = confirmationNeeded(error);
+      if (!needed) throw error;
+      const confirmed = await this.confirm.ask({
+        title: this.settings.text('confirmLargeTitle', { people: this.settings.number(needed.people) }),
+        message: this.settings.text('confirmLargeMessage', {
+          people: this.settings.number(needed.people),
+          devices: this.settings.number(needed.devices),
+          when: schedule.sendAtUtc
+            ? this.settings.dateTime(schedule.sendAtUtc, config.timeZone)
+            : this.labels.confirmLargeNow,
+        }),
+        confirmLabel: this.labels.confirmLargeSubmit,
+        cancelLabel: this.labels.cancel,
+        tone: 'danger',
+      });
+      if (!confirmed) return null;
+      return await firstValueFrom(this.api.schedule(this.campaignId()!, { ...schedule, confirm: true }));
     }
   }
 
@@ -431,7 +470,7 @@ export class CampaignEditorPage implements HasUnsavedChanges {
       const result = await firstValueFrom(this.api.testSend(this.campaignId()!));
       this.notice.set(
         result.devices === 0
-          ? { tone: 'danger', text: this.labels.testNoDevices }
+          ? { tone: 'danger', text: result.error || this.labels.testNoDevices }
           : {
               tone: result.failed ? 'danger' : 'success',
               text: this.settings.text('testSent', { sent: result.sent, devices: result.devices }),

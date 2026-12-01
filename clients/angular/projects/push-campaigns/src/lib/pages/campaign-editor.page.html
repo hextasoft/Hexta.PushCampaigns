@@ -23,6 +23,15 @@
     @if (readOnly()) {
       <p class="hpc-note hpc-note--warning">{{ settings.text('editorReadOnly', { status: store.statusName(status()).toLowerCase() }) }}</p>
     }
+    @if (status() === 'scheduled' && info()?.notBeforeUtc) {
+      <p class="hpc-note" data-testid="held-until">{{ settings.text('heldUntil', { when: settings.dateTime(info()!.notBeforeUtc, setup.timeZone) }) }}</p>
+    }
+    @if (info()?.createdBy || info()?.scheduledBy) {
+      <p class="hpc-hint" data-testid="made-by">
+        @if (info()?.createdBy) { {{ settings.text('createdBy', { name: info()!.createdBy! }) }} }
+        @if (info()?.scheduledBy && status() !== 'draft') { {{ settings.text('scheduledBy', { name: info()!.scheduledBy! }) }} }
+      </p>
+    }
 
     <div class="layout">
       <fieldset class="form" [disabled]="readOnly() || busy() !== null">
@@ -168,6 +177,8 @@
               [disabled]="readOnly()"
               [alt]="settings.text('imagePreviewAlt', { language: store.languageName(activeLanguage()) })"
               [imageUrlDark]="content.imageUrlDark"
+              (imageKeyChange)="setContent('imageKey', $event)"
+              (imageKeyDarkChange)="setContent('imageKeyDark', $event)"
               (imageUrlChange)="setContent('imageUrl', $event)"
               (imageUrlDarkChange)="setContent('imageUrlDark', $event)"
             />

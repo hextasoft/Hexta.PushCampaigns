@@ -17,13 +17,15 @@ function report(overrides: Partial<CampaignResults> = {}): CampaignResults {
     skippedByReason: [
       { reason: 'optedOut', count: 120 },
       { reason: 'noDevice', count: 40 },
-      { reason: 'quietHours', count: 10 },
+      { reason: 'noLanguage', count: 10 },
       { reason: 'weeklyCap', count: 25 },
-      { reason: 'noLanguageText', count: 5 },
     ],
-    failedByReason: [{ reason: 'Not registered', count: 12 }],
+    failedByReason: [
+      { reason: 'tokenNotRegistered', count: 10 },
+      { reason: 'somethingNew', count: 2 },
+    ],
     byLanguage: [
-      { language: 'en', sent: 700, delivered: 640, failed: 8, opened: 120 },
+      { language: 'en', sent: 700, delivered: 640, failed: 8, opened: 120, deliveredRate: 91.4, openedRate: 17.1 },
       { language: 'ta', sent: 300, delivered: 260, failed: 4, opened: 60 },
     ],
     byDevice: [
@@ -78,7 +80,7 @@ describe('CampaignResultsPage', () => {
 
   const people = {
     items: [
-      { name: 'Priya S', reference: 'shop-1042', status: 'failed', reason: 'Not registered', device: 'android', language: 'en', atUtc: '2027-01-14T03:31:00Z' },
+      { name: 'Priya S', reference: 'shop-1042', status: 'failed', reason: 'tokenNotRegistered', device: 'android', language: 'en', atUtc: '2027-01-14T03:31:00Z' },
       { name: null, reference: 'shop-2077', status: 'skipped', reason: 'weeklyCap', device: 'ios', language: 'ta', atUtc: null },
     ],
     total: 2,
@@ -121,10 +123,16 @@ describe('CampaignResultsPage', () => {
     expect(harness.routeNativeElement!.querySelector('[data-testid="delivered-note"]')?.textContent).toContain('iPhone delivery is best-effort');
 
     const skipped = harness.routeNativeElement!.querySelector('[data-testid="skipped"]')!.textContent!;
-    for (const reason of ['Turned offers off', 'No device to send to', 'Quiet hours', 'Weekly limit reached', 'No text in their language']) {
+    for (const reason of ['Turned offers off', 'No device to send to', 'No device in the chosen languages', 'Weekly limit reached']) {
       expect(skipped).toContain(reason);
     }
-    expect(harness.routeNativeElement!.querySelector('[data-testid="failed"]')!.textContent).toContain('Not registered');
+    expect(skipped).not.toContain('Quiet hours');
+    const failed = harness.routeNativeElement!.querySelector('[data-testid="failed"]')!.textContent!;
+    expect(failed).toContain('App removed or sign-in expired');
+    expect(failed).toContain('somethingNew');
+    expect(text()).toContain('91.4%');
+    expect(text()).toContain('17.1%');
+    expect(harness.routeNativeElement!.querySelector('[data-testid="targeted-of"]')?.textContent).toContain('Reached 1,000 of 1,200 people.');
     expect(text()).toContain('தமிழ்');
     expect(text()).toContain('iPhone');
 
@@ -132,7 +140,21 @@ describe('CampaignResultsPage', () => {
     expect(peopleTable).toContain('Priya S');
     expect(peopleTable).toContain('shop-2077');
     expect(peopleTable).toContain('Weekly limit reached');
+    expect(peopleTable).toContain('App removed or sign-in expired');
     expect(harness.routeNativeElement!.querySelector('a.back')?.getAttribute('href')).toBe('/campaigns');
+  });
+
+  it('says until when a waiting campaign is held for quiet hours, and when only totals are kept', async () => {
+    http.expectOne(isReport).flush(
+      report({ status: 'scheduled', state: 'waiting', nextAtUtc: '2027-01-14T03:30:00Z', progress: { done: 10, total: 15 }, archived: true }),
+    );
+    http.expectOne(isDetails).flush(people);
+    await settle();
+    // 03:30 UTC is 9:00 am in Asia/Kolkata, the configured time zone.
+    const held = harness.routeNativeElement!.querySelector('[data-testid="held-until"]')!.textContent!;
+    expect(held).toContain('sending continues at');
+    expect(held).toMatch(/9:00/);
+    expect(harness.routeNativeElement!.querySelector('[data-testid="archived"]')).not.toBeNull();
   });
 
   it('switches over time between days and hours (hours in the configured time zone)', async () => {

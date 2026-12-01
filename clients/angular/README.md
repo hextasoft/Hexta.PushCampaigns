@@ -3,7 +3,7 @@
 | Project | What it is |
 |---|---|
 | `projects/push-campaigns` | The library `@hexta/push-campaigns` ([README](projects/push-campaigns/README.md)) |
-| `projects/demo` | A small app that shows the pages against a pretend server in the browser |
+| `projects/demo` | A small app that shows the pages against a pretend server in the browser, or a real one (`?api=http://localhost:5180/api/push`, see the library README) |
 
 ```bash
 npm ci

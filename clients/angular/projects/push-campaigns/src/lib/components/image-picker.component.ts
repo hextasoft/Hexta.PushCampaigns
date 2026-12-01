@@ -19,7 +19,9 @@ let pickerIds = 0;
  * - a larger picture of the right shape is scaled down on a canvas;
  * - anything else opens a cropper (ngx-image-cropper) locked to the shape, whose result is 1024 wide;
  * - scaled and cropped pictures are encoded as JPEG, lowering the quality until they fit the size limit;
- * - uploads go to `POST /images` (multipart, one file → `{ url }`); a refusal is shown as the server gives it.
+ * - uploads go to `POST /images` (multipart: the file and its theme → `{ key, url, … }`); the key is what the campaign
+ *   keeps (`imageKeyChange`), the address is for the preview (`imageUrlChange`); a refusal is shown as the server
+ *   gives it, and the server's warnings are shown with the upload notice.
  * The dark picture is optional: phones in dark mode fall back to the light one.
  */
 @Component({
@@ -55,6 +57,9 @@ export class ImagePickerComponent {
   readonly alt = input<string | null>(null);
   readonly imageUrlChange = output<string | null>();
   readonly imageUrlDarkChange = output<string | null>();
+  /** The picture store's key of an uploaded light picture (null when it is removed). Emitted before the address. */
+  readonly imageKeyChange = output<string | null>();
+  readonly imageKeyDarkChange = output<string | null>();
 
   protected readonly themes: PushImageTheme[] = ['light', 'dark'];
   protected readonly rules = computed(() => notificationImageRules(this.limits()));
@@ -197,6 +202,7 @@ export class ImagePickerComponent {
     if (this.cropTheme() === theme) this.cancelCrop();
     this.error.set(null);
     this.notice.set(null);
+    (theme === 'light' ? this.imageKeyChange : this.imageKeyDarkChange).emit(null);
     (theme === 'light' ? this.imageUrlChange : this.imageUrlDarkChange).emit(null);
   }
 
@@ -207,15 +213,15 @@ export class ImagePickerComponent {
   private async upload(theme: PushImageTheme, file: File): Promise<boolean> {
     this.uploading.set(theme);
     try {
-      const result = await firstValueFrom(this.api.uploadImage(file));
+      const result = await firstValueFrom(this.api.uploadImage(file, theme));
+      (theme === 'light' ? this.imageKeyChange : this.imageKeyDarkChange).emit(result.key ?? null);
       (theme === 'light' ? this.imageUrlChange : this.imageUrlDarkChange).emit(result.url);
-      this.notice.set(
-        this.settings.text('imageUploaded', {
-          slot: this.slotName(theme),
-          width: this.rules().targetWidth,
-          height: this.rules().targetHeight,
-        }),
-      );
+      const uploaded = this.settings.text('imageUploaded', {
+        slot: this.slotName(theme),
+        width: result.width ?? this.rules().targetWidth,
+        height: result.height ?? this.rules().targetHeight,
+      });
+      this.notice.set([uploaded, ...(result.warnings ?? [])].join(' '));
       return true;
     } catch (error) {
       const messages = problemMessages(error);

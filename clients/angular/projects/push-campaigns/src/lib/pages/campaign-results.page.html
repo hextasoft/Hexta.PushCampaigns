@@ -6,6 +6,12 @@
       @if (campaign.hasValue() && campaign.value()!.sentAtUtc) {
         <p>{{ settings.text('resultsSentAt', { when: settings.dateTime(campaign.value()!.sentAtUtc, store.timeZone()) }) }}</p>
       }
+      @if (campaign.hasValue() && (campaign.value()!.createdBy || campaign.value()!.scheduledBy)) {
+        <p class="hpc-hint" data-testid="made-by">
+          @if (campaign.value()!.createdBy) { {{ settings.text('createdBy', { name: campaign.value()!.createdBy! }) }} }
+          @if (campaign.value()!.scheduledBy) { {{ settings.text('scheduledBy', { name: campaign.value()!.scheduledBy! }) }} }
+        </p>
+      }
     </div>
   </header>
 
@@ -18,6 +24,15 @@
     <p class="hpc-hint" role="status">{{ labels.loading }}</p>
   } @else {
     @let data = report()!;
+
+    @if (data.state === 'waiting' && heldUntil(data)) {
+      <p class="hpc-note" role="status" data-testid="held-until">{{ settings.text('stateWaiting', { when: settings.dateTime(heldUntil(data), store.timeZone()) }) }}</p>
+    } @else if (data.state === 'queued') {
+      <p class="hpc-note" role="status">{{ labels.stateQueued }}</p>
+    }
+    @if (data.archived) {
+      <p class="hpc-note" data-testid="archived">{{ labels.archivedNote }}</p>
+    }
 
     @if (sending()) {
       <section class="hpc-card progress" aria-labelledby="hpc-progress" data-testid="sending-progress">
@@ -43,12 +58,15 @@
               <span class="step-name">{{ stepLabel(step.key) }}</span>
               <strong class="step-count">{{ settings.number(step.count) }}</strong>
               @if (step.percentOfSent !== null) {
-                <span class="hpc-hint">{{ settings.text('funnelOfSent', { percent: settings.number(step.percentOfSent) }) }}</span>
+                <span class="hpc-hint">{{ settings.text('funnelOfSent', { percent: settings.number(stepRate(step, data)) }) }}</span>
               }
             </div>
             <div class="bar-track" aria-hidden="true"><div class="bar" [style.width.%]="step.width"></div></div>
             @if (step.key === 'targeted') {
               <p class="hpc-hint">{{ labels.funnelTargetedNote }}</p>
+              @if (data.totals.targeted > 0 && data.totals.sent !== data.totals.targeted) {
+                <p class="hpc-hint" data-testid="targeted-of">{{ settings.text('targetedOf', { sent: settings.number(data.totals.sent), targeted: settings.number(data.totals.targeted) }) }}</p>
+              }
             }
             @if (step.key === 'delivered') {
               <p class="hpc-hint" data-testid="delivered-note">{{ labels.deliveredNote }}</p>
@@ -87,7 +105,7 @@
             <thead><tr><th scope="col">{{ labels.colReason }}</th><th scope="col" class="num">{{ labels.colCount }}</th></tr></thead>
             <tbody>
               @for (row of data.failedByReason; track row.reason) {
-                <tr><th scope="row">{{ row.reason }}</th><td class="num">{{ settings.number(row.count) }}</td></tr>
+                <tr><th scope="row">{{ failureLabel(row.reason) }}</th><td class="num">{{ settings.number(row.count) }}</td></tr>
               }
             </tbody>
           </table>
@@ -219,6 +237,7 @@
             <th scope="col">{{ column }}</th>
             <th scope="col" class="num">{{ labels.funnelSent }}</th>
             <th scope="col" class="num">{{ labels.colDelivered }}</th>
+            <th scope="col" class="num">{{ labels.colDeliveredRate }}</th>
             <th scope="col" class="num">{{ labels.funnelOpened }}</th>
             <th scope="col" class="num">{{ labels.colOpenRate }}</th>
             <th scope="col" class="num">{{ labels.colFailed }}</th>
@@ -230,8 +249,9 @@
               <th scope="row" [attr.lang]="row.lang">{{ row.name }}</th>
               <td class="num">{{ settings.number(row.counts.sent) }}</td>
               <td class="num">{{ settings.number(row.counts.delivered) }}</td>
+              <td class="num">{{ rate(row.counts.deliveredRate, row.counts.delivered, row.counts.sent) }}</td>
               <td class="num">{{ settings.number(row.counts.opened) }}</td>
-              <td class="num">{{ percent(row.counts.opened, row.counts.sent) }}</td>
+              <td class="num">{{ rate(row.counts.openedRate, row.counts.opened, row.counts.sent) }}</td>
               <td class="num">{{ settings.number(row.counts.failed) }}</td>
             </tr>
           }

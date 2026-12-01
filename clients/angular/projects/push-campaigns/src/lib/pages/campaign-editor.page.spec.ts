@@ -108,7 +108,9 @@ describe('CampaignEditorPage', () => {
     const create = http.expectOne({ method: 'POST', url: '/api/push/campaigns' });
     expect(create.request.body as CampaignRequest).toEqual({
       name: 'Pongal offer',
-      content: [{ language: 'en', title: 'Happy Pongal!', body: 'Gold at 30% off', imageUrl: null, link: null }],
+      content: [
+        { language: 'en', title: 'Happy Pongal!', body: 'Gold at 30% off', imageUrl: null, imageKey: null, imageUrlDark: null, imageKeyDark: null, link: null },
+      ],
       audience: { devices: ['android', 'ios', 'browser'], conditions: [] },
       festival: null,
     });
@@ -118,15 +120,26 @@ describe('CampaignEditorPage', () => {
     expect(TestBed.inject(Router).url).toBe('/campaigns/new'); // address shown via replaceState, no navigation
     expect(element('[role="status"] .hpc-note').textContent).toContain('Draft saved.');
 
+    const askedBefore = asked.length;
     button('Send').click();
     await settle();
-    // 1,200 people is over the default "large audience" (1,000): the confirmation says how many, as a warning.
-    expect(asked.at(-1)?.title).toBe('Send to about 1,200 people?');
-    expect(asked.at(-1)?.tone).toBe('danger');
-    expect(asked.at(-1)?.message).toContain('1,200');
+    // 1,200 people is over the default "large audience" (1,000): no dialog yet, the server's own count asks once.
+    expect(asked.length).toBe(askedBefore);
     const schedule = http.expectOne({ method: 'POST', url: '/api/push/campaigns/new-1/schedule' });
     expect(schedule.request.body).toEqual({ sendAtUtc: null });
-    schedule.flush({ ...sampleCampaign(), id: 'new-1', status: 'sending' });
+    // The server counts again and asks for confirmation with its own numbers (409).
+    schedule.flush(
+      { title: 'Conflict', status: 409, detail: 'This campaign reaches about 1,250 people.', confirmationNeeded: true, people: 1250, devices: 1610 },
+      { status: 409, statusText: 'Conflict' },
+    );
+    await settle();
+    expect(asked.at(-1)?.title).toBe('Send to about 1,250 people?');
+    expect(asked.at(-1)?.message).toContain('1,610 devices');
+    expect(asked.at(-1)?.tone).toBe('danger');
+    expect(asked.length).toBe(askedBefore + 1);
+    const confirmed = http.expectOne({ method: 'POST', url: '/api/push/campaigns/new-1/schedule' });
+    expect(confirmed.request.body).toEqual({ sendAtUtc: null, confirm: true });
+    confirmed.flush({ ...sampleCampaign(), id: 'new-1', status: 'sending' });
     await settle();
     http.match(() => true).filter((request) => !request.cancelled).forEach((request) => request.flush({ items: [], total: 0, page: 1, pageSize: 20 }));
     expect(TestBed.inject(Router).url).toBe('/campaigns');

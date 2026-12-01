@@ -26,7 +26,7 @@ export class PushConfigStore {
   private readonly api = inject(PushCampaignsApi);
   private readonly settings = inject(PushCampaignsSettings);
 
-  readonly resource = httpResource<PushEditorConfig>(() => this.api.configUrl());
+  readonly resource = httpResource<PushEditorConfig>(() => this.api.read(this.api.configUrl()));
   readonly config = computed(() => (this.resource.hasValue() ? this.resource.value() : null));
   readonly timeZone = computed(() => this.config()?.timeZone ?? 'UTC');
 

@@ -16,13 +16,18 @@ import {
 import { countCharacters } from './text';
 import { isInQuietHours, utcToZoned, zonedToUtcIso } from './time-zone';
 
-/** Text and picture in one language. */
+/**
+ * Text and picture in one language. A picture uploaded through `POST /images` has its store key (what is saved) and
+ * its address (what the preview shows); a picture given as an https address has only the address.
+ */
 export interface ContentDraft {
   title: string;
   body: string;
   imageUrl: string | null;
-  /** Dark-mode picture; optional, falls back to `imageUrl`. */
+  imageKey: string | null;
+  /** Dark-mode picture; optional, falls back to the light one. */
   imageUrlDark: string | null;
+  imageKeyDark: string | null;
 }
 
 /** Everything the editor holds. One link for every language; text and picture per language. */
@@ -68,7 +73,7 @@ export function textLength(text: string): number {
 }
 
 export function emptyContent(): ContentDraft {
-  return { title: '', body: '', imageUrl: null, imageUrlDark: null };
+  return { title: '', body: '', imageUrl: null, imageKey: null, imageUrlDark: null, imageKeyDark: null };
 }
 
 export function emptyDraft(config: PushEditorConfig): EditorDraft {
@@ -106,7 +111,9 @@ export function draftFromCampaign(campaign: Campaign, config: PushEditorConfig):
       title: row.title ?? '',
       body: row.body ?? '',
       imageUrl: row.imageUrl ?? null,
+      imageKey: row.imageKey ?? null,
       imageUrlDark: row.imageUrlDark ?? null,
+      imageKeyDark: row.imageKeyDark ?? null,
     };
   }
   draft.languages = orderLanguages([config.defaultLanguage, ...(campaign.content ?? []).map((row) => row.language)], config);
@@ -179,16 +186,18 @@ export function toCampaignRequest(draft: EditorDraft, config: PushEditorConfig):
   const link = draft.link?.trim() || null;
   const content: CampaignContent[] = languagesToSend(draft, config).map((language) => {
     const row = draft.content[language] ?? emptyContent();
-    const item: CampaignContent = {
+    // An uploaded picture is saved by its key (the server makes a fresh address when it sends); an address is sent
+    // only for a picture that has no key.
+    return {
       language,
       title: row.title.trim(),
       body: row.body.trim(),
-      imageUrl: row.imageUrl,
+      imageUrl: row.imageKey ? null : row.imageUrl,
+      imageKey: row.imageKey,
+      imageUrlDark: row.imageKeyDark ? null : row.imageUrlDark,
+      imageKeyDark: row.imageKeyDark,
       link,
     };
-    // Only sent when there is one, so servers without dark pictures see the contract's shape unchanged.
-    if (row.imageUrlDark) item.imageUrlDark = row.imageUrlDark;
-    return item;
   });
   return {
     name: draft.name.trim(),

@@ -28,10 +28,22 @@ const REASON_LABELS: Record<string, PushCampaignLabelKey> = {
   optedOut: 'reasonOptedOut',
   notOptedIn: 'reasonNotOptedIn',
   noDevice: 'reasonNoDevice',
-  quietHours: 'reasonQuietHours',
+  noLanguage: 'reasonNoLanguage',
   weeklyCap: 'reasonWeeklyCap',
   tenantCap: 'reasonTenantCap',
-  noLanguageText: 'reasonNoLanguageText',
+};
+
+/** The provider's error categories (failed people). Others are shown as the server names them. */
+const FAILURE_LABELS: Record<string, PushCampaignLabelKey> = {
+  tokenNotRegistered: 'failTokenNotRegistered',
+  invalidToken: 'failInvalidToken',
+  rateLimited: 'failRateLimited',
+  providerUnavailable: 'failProviderUnavailable',
+  providerRejected: 'failProviderRejected',
+  authenticationFailed: 'failAuthenticationFailed',
+  timeout: 'failTimeout',
+  notSupported: 'failNotSupported',
+  unknown: 'failUnknown',
 };
 
 const STATUS_LABELS: Record<RecipientStatus, PushCampaignLabelKey> = {
@@ -101,10 +113,10 @@ export class CampaignResultsPage {
   protected readonly backLink = computed(() => ['../..']);
 
   protected readonly campaign = httpResource<Campaign>(() =>
-    this.campaignId() ? this.api.campaignUrl(this.campaignId()) : undefined,
+    this.campaignId() ? this.api.read(this.api.campaignUrl(this.campaignId())) : undefined,
   );
   protected readonly results = httpResource<CampaignResults>(() =>
-    this.campaignId() ? this.api.resultsUrl(this.campaignId()) : undefined,
+    this.campaignId() ? this.api.read(this.api.resultsUrl(this.campaignId())) : undefined,
   );
   /** Last good report, kept on screen while a refresh loads. */
   protected readonly report = linkedSignal<CampaignResults | null, CampaignResults | null>({
@@ -169,7 +181,7 @@ export class CampaignResultsPage {
     if (!this.campaignId()) return undefined;
     const params: Record<string, string | number | boolean> = { details: true, page: this.detailsPage() };
     if (this.statusFilter() !== 'all') params['status'] = this.statusFilter();
-    return { url: this.api.resultsUrl(this.campaignId()), params };
+    return this.api.read(this.api.resultsUrl(this.campaignId()), params);
   });
   protected readonly detailRows = computed(() => (this.details.hasValue() ? (this.details.value()?.items ?? []) : []));
   protected readonly detailsTotal = computed(() => (this.details.hasValue() ? (this.details.value()?.total ?? 0) : 0));
@@ -219,13 +231,36 @@ export class CampaignResultsPage {
     return key ? this.labels[key] : reason;
   }
 
+  /** A funnel step's per cent of sent, preferring the server's rates. */
+  protected stepRate(step: FunnelStep, report: CampaignResults): number | null {
+    if (step.key === 'delivered') return report.totals.deliveredRate ?? step.percentOfSent;
+    if (step.key === 'opened') return report.totals.openedRate ?? step.percentOfSent;
+    return step.percentOfSent;
+  }
+
+  protected failureLabel(reason: string): string {
+    const key = FAILURE_LABELS[reason];
+    return key ? this.labels[key] : reason;
+  }
+
+  /** A rate from the server (per cent of sent), or worked out when an older server sends none. */
+  protected rate(server: number | null | undefined, part: number, whole: number): string {
+    const value = server ?? percentOf(part, whole);
+    return value === null || value === undefined ? this.labels.dash : `${this.settings.number(value)}%`;
+  }
+
+  /** When a waiting campaign continues: the report's `nextAtUtc`, else the campaign's `notBeforeUtc`. */
+  protected heldUntil(report: CampaignResults): string | null {
+    return report.nextAtUtc ?? (this.campaign.hasValue() ? (this.campaign.value()?.notBeforeUtc ?? null) : null);
+  }
+
   protected statusLabel(status: RecipientStatus): string {
     return this.labels[STATUS_LABELS[status]] ?? status;
   }
 
   protected rowReason(row: RecipientResult): string {
     if (!row.reason) return this.labels.dash;
-    return row.status === 'skipped' ? this.reasonLabel(row.reason) : row.reason;
+    return row.status === 'skipped' ? this.reasonLabel(row.reason) : this.failureLabel(row.reason);
   }
 
   protected async downloadCsv(): Promise<void> {

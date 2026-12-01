@@ -1,5 +1,6 @@
 import { ChangeDetectionStrategy, Component } from '@angular/core';
 import { RouterLink, RouterOutlet } from '@angular/router';
+import { demoServer } from './server-choice';
 
 @Component({
   selector: 'demo-root',
@@ -8,7 +9,7 @@ import { RouterLink, RouterOutlet } from '@angular/router';
   template: `
     <header class="bar">
       <a routerLink="/campaigns" class="brand">Example Books</a>
-      <span class="tag">Push campaigns demo (pretend server)</span>
+      <span class="tag">Push campaigns demo ({{ serverName }})</span>
     </header>
     <main>
       <router-outlet />
@@ -21,4 +22,6 @@ import { RouterLink, RouterOutlet } from '@angular/router';
     main { padding: 20px 16px 48px; }
   `,
 })
-export class App {}
+export class App {
+  protected readonly serverName = demoServer().apiBaseUrl ?? 'pretend server';
+}

@@ -18,6 +18,7 @@ describe('ImagePickerComponent (ported from ZippDrive)', () => {
   let picker: ImagePickerComponent & Testable;
   let light: (string | null)[];
   let dark: (string | null)[];
+  let lightKeys: (string | null)[];
   let size: { width: number; height: number };
   let rendered: Blob[];
 
@@ -44,6 +45,8 @@ describe('ImagePickerComponent (ported from ZippDrive)', () => {
     rendered = [];
     picker.imageUrlChange.subscribe((url) => light.push(url));
     picker.imageUrlDarkChange.subscribe((url) => dark.push(url));
+    lightKeys = [];
+    picker.imageKeyChange.subscribe((key) => lightKeys.push(key));
     size = { width: 1024, height: 512 };
     picker.measure = async () => size;
     picker.render = async (source) => {
@@ -68,9 +71,13 @@ describe('ImagePickerComponent (ported from ZippDrive)', () => {
     await settle();
     const request = http.expectOne({ method: 'POST', url: '/api/push/images' });
     expect(((request.request.body as FormData).get('file') as File).name).toBe(original.name);
-    request.flush({ url: 'https://cdn.example.com/light.png' });
+    expect((request.request.body as FormData).get('theme')).toBe('light');
+    request.flush({ key: 'campaigns/2026/12/l.png', url: 'https://cdn.example.com/light.png', warnings: ['The picture is not 2:1.'] });
     await choosing;
+    expect(lightKeys).toEqual(['campaigns/2026/12/l.png']);
     expect(light).toEqual(['https://cdn.example.com/light.png']);
+    await settle();
+    expect(root().textContent).toContain('The picture is not 2:1.');
     expect(rendered).toEqual([]);
   });
 
