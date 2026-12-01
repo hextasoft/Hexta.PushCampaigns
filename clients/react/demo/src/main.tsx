@@ -23,6 +23,7 @@ import {
   useNavigate,
   useParams,
 } from 'react-router';
+import { MOCK_BASE, mockPushFetch } from './mock-backend';
 import { demoServer } from './server-choice';
 import './styles.css';
 
@@ -91,18 +92,18 @@ function ReportRoute() {
 }
 
 /** "Turn on notifications" for this browser, so "Send a test to me" and campaigns reach it through Web Push. */
-function BrowserNotifications() {
+function BrowserNotifications({ apiBaseUrl }: { apiBaseUrl: string }) {
   const [vapidPublicKey, setKey] = useState<string | null>(null);
   useEffect(() => {
-    const origin = new URL(server.apiBaseUrl, window.location.href).origin;
+    const origin = new URL(apiBaseUrl, window.location.href).origin;
     fetch(`${origin}/sample/vapid-public-key`)
       .then((response) => (response.ok ? response.json() : null))
       .then((body: { publicKey?: string } | null) => setKey(body?.publicKey ?? null))
       .catch(() => setKey(null));
-  }, []);
+  }, [apiBaseUrl]);
   const push = useWebPush({
     vapidPublicKey: vapidPublicKey ?? '',
-    serviceWorkerUrl: `/sw.js?api=${encodeURIComponent(server.apiBaseUrl)}`,
+    serviceWorkerUrl: `/sw.js?api=${encodeURIComponent(apiBaseUrl)}`,
     scope: '/',
   });
   if (!vapidPublicKey) return null;
@@ -137,7 +138,10 @@ function Shell() {
   }, [theme]);
   return (
     <PushCampaignsProvider
-      apiBaseUrl={server.apiBaseUrl}
+      apiBaseUrl={server.apiBaseUrl ?? MOCK_BASE}
+      // The pretend server answers only when no real server was chosen (a fetch for the provider; the global one is
+      // left alone).
+      fetch={server.apiBaseUrl ? undefined : mockPushFetch}
       sender={server.sender}
       senderHeader={server.senderHeader}
       // The campaigns sample host's development-only sign-in: act as a seeded person.
@@ -149,14 +153,14 @@ function Shell() {
     >
       <header className="demo-bar">
         <Link to={BASE}>Example Books</Link>
-        <span className="demo-tag">Push campaigns demo, React ({server.apiBaseUrl})</span>
+        <span className="demo-tag">Push campaigns demo, React ({server.apiBaseUrl ?? 'pretend server in the browser'})</span>
         <span className="demo-spacer" />
         <button type="button" aria-pressed={theme === 'dark'} onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>
           Dark theme
         </button>
       </header>
       <main>
-        <BrowserNotifications />
+        {server.apiBaseUrl && <BrowserNotifications apiBaseUrl={server.apiBaseUrl} />}
         <Outlet />
       </main>
     </PushCampaignsProvider>

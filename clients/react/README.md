@@ -189,20 +189,26 @@ for deletes, focus returns afterwards); the crop frame is focusable, labelled an
 ```bash
 cd clients && npm ci
 cd react
-npm test                   # Vitest + React Testing Library (jsdom)
+npm test                   # Vitest + React Testing Library (jsdom), the library and the demo's pretend server
 npm run build              # tsup → dist (ESM + .d.ts) and dist/styles.css
 npm run demo               # Vite on http://localhost:4300, React Router, the library's sources
 ```
 
-The demo talks to the campaigns sample host (`samples/Hexta.PushCampaigns.Sample.Campaigns`, `dotnet run`), whose
-CORS allows port 4300:
+On its own the demo uses a pretend server in the browser (`demo/src/mock-backend.ts`, the same data and rules as the
+Angular demo's): every route the pages call is answered from memory, a little slowly, so nothing else needs to run.
+It is a `fetch` given to the provider (`<PushCampaignsProvider fetch={mockPushFetch}>`), the way a product can pass
+its own `fetch` wrapper; the browser's `fetch` is left alone. It keeps campaigns, copies and uploaded pictures until
+the page is reloaded, asks to confirm sends above 1,000 people with the server's 409, moves a sending campaign on
+each time its report refreshes, and serves the people as CSV.
 
-- http://localhost:4300/?api=http://localhost:5180/api/push (platform editor, the default)
+To try it against the campaigns sample host (`samples/Hexta.PushCampaigns.Sample.Campaigns`, `dotnet run`), whose
+CORS allows port 4300, open the demo once with the server's mount; the choice is kept for the browser tab:
+
+- http://localhost:4300/?api=http://localhost:5180/api/push (platform editor)
 - http://localhost:4300/?api=http://localhost:5180/api/shop/push&sender=tenant (the shop's editor)
-- `&devUser=p01` acts as a seeded person, `&senderHeader=1` sends `X-Push-Sender`. The header has a dark-theme switch,
-  and *Turn on notifications* subscribes the browser with `useWebPush` (`demo/public/sw.js`).
-
-There is no pretend server in the React demo (the Angular demo has one); it needs the sample host.
+- `&devUser=p01` acts as a seeded person, `&senderHeader=1` sends `X-Push-Sender`; `?api=mock` goes back to the
+  pretend server. With the sample host, *Turn on notifications* subscribes the browser with `useWebPush`
+  (`demo/public/sw.js`). The header has a dark-theme switch either way.
 
 ## Licence
 
