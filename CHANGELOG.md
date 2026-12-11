@@ -3,6 +3,16 @@
 Changes to the .NET packages (`Hexta.PushCampaigns.*`). The Flutter package has its own
 [CHANGELOG](clients/flutter/hexta_push/CHANGELOG.md); the npm packages list theirs in their READMEs.
 
+## 0.9.1
+
+### Changed
+
+- `Hexta.PushCampaigns.EntityFrameworkCore` on .NET 11 now needs EF Core 10.0.15 or later instead of 11.0.0, so apps
+  on .NET 11 that still use EF Core 10 (for example because their database provider or a library they use is not on
+  EF Core 11 yet) can use it. EF Core 11 still works and is what the tests use.
+
+No other changes. The npm packages move to 0.9.1 with the .NET ones and have no changes of their own.
+
 ## 0.9.0 – first published release
 
 The first version on nuget.org and npm. The changes below are against the unpublished code that the first products

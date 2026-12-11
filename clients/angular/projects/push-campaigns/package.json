@@ -1,6 +1,6 @@
 {
   "name": "@hexta/push-campaigns",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "description": "Angular pages for push campaigns: list, editor with audience builder and preview, and results. Works with the Hexta.PushCampaigns.AspNetCore endpoints.",
   "license": "MIT",
   "author": "HextaSoft Digital Solutions",
@@ -21,7 +21,7 @@
     "rxjs": "^7.8.0"
   },
   "dependencies": {
-    "@hexta/push-campaigns-core": "^0.9.0",
+    "@hexta/push-campaigns-core": "^0.9.1",
     "tslib": "^2.3.0"
   },
   "sideEffects": false,
