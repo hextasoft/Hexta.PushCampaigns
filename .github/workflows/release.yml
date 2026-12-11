@@ -1,0 +1,101 @@
+name: Release
+
+# Publishes every package when a version tag (v0.9.0) is pushed. The tag must match <VersionPrefix> in
+# Directory.Build.props and the npm package versions. Keys come from repository secrets that only the account owner
+# sets (NUGET_API_KEY, NPM_TOKEN); the "release" environment asks the owner to approve each run before it publishes.
+
+on:
+  push:
+    tags: ['v*.*.*']
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Check the version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: version
+        name: Tag, .NET and npm versions agree
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          props=$(sed -n 's:.*<VersionPrefix>\(.*\)</VersionPrefix>.*:\1:p' Directory.Build.props)
+          [ "$tag" = "$props" ] || { echo "Tag $tag does not match VersionPrefix $props"; exit 1; }
+          for f in clients/core/package.json clients/react/package.json clients/angular/projects/push-campaigns/package.json; do
+            v=$(node -p "require('./$f').version")
+            [ "$tag" = "$v" ] || { echo "$f is $v, the tag is $tag"; exit 1; }
+          done
+          echo "version=$tag" >> "$GITHUB_OUTPUT"
+
+  nuget:
+    name: Publish to nuget.org
+    needs: check
+    runs-on: ubuntu-latest
+    environment: release
+    env:
+      CI: true
+      DOTNET_NOLOGO: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+            11.0.x
+      - run: dotnet build Hexta.PushCampaigns.slnx -c Release
+      - run: dotnet test --solution Hexta.PushCampaigns.slnx -c Release --no-build
+      - run: dotnet pack Hexta.PushCampaigns.slnx -c Release --no-build -o artifacts/nuget
+      - name: Check the package contents (no tests, secrets or local paths)
+        run: |
+          for p in artifacts/nuget/*.nupkg; do
+            if unzip -l "$p" | grep -E -i '(\.Tests\.dll|firebase-credentials|\.pfx|\.p12|\.env|appsettings\.Development)'; then
+              echo "Unexpected file in $p"; exit 1
+            fi
+          done
+      - name: Push
+        run: dotnet nuget push "artifacts/nuget/*.nupkg" --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate
+        env:
+          NUGET_API_KEY: ${{ secrets.NUGET_API_KEY }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nuget
+          path: artifacts/nuget
+
+  npm:
+    name: Publish to npm
+    needs: check
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: read
+      id-token: write   # npm provenance: the package page links back to this build
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - name: Core and React
+        working-directory: clients
+        run: |
+          npm ci
+          npm test
+          npm run build
+      - name: Angular
+        working-directory: clients/angular
+        run: |
+          npm ci
+          npm test -- --watch=false
+          npm run build
+      - name: Publish (core first: React and Angular depend on it)
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          npm publish ./clients/core --access public --provenance
+          npm publish ./clients/react --access public --provenance
+          npm publish ./clients/angular/dist/push-campaigns --access public --provenance

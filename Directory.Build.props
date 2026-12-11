@@ -24,6 +24,8 @@
   <!-- Package metadata. Only src/ projects set IsPackable=true. -->
   <PropertyGroup>
     <IsPackable>false</IsPackable>
+    <!-- One version for every .NET and npm package; the release workflow checks the tag matches it. -->
+    <VersionPrefix>0.9.0</VersionPrefix>
     <Authors>HextaSoft Digital Solutions</Authors>
     <Company>HextaSoft Digital Solutions</Company>
     <Product>Hexta.PushCampaigns</Product>
@@ -37,7 +39,18 @@
     <EmbedUntrackedSources>true</EmbedUntrackedSources>
     <IncludeSymbols>true</IncludeSymbols>
     <SymbolPackageFormat>snupkg</SymbolPackageFormat>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
   </PropertyGroup>
+
+  <!-- The repository README is the package page on nuget.org. -->
+  <ItemGroup>
+    <None Include="$(MSBuildThisFileDirectory)README.md" Pack="true" PackagePath="\" Visible="false" />
+  </ItemGroup>
+
+  <!-- Test projects on net8.0 take the patched System.Text.Json (see Directory.Packages.props). -->
+  <ItemGroup Condition="$(MSBuildProjectName.EndsWith('.Tests')) And '$(TargetFramework)' == 'net8.0'">
+    <PackageReference Include="System.Text.Json" />
+  </ItemGroup>
 
   <!-- Source Link is built into the .NET SDK (8 and later), so no package is referenced. It reads
        the git commit and remote: it runs in CI, where packages are built from a pushed commit, and

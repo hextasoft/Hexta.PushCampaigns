@@ -3,11 +3,10 @@
 Changes to the .NET packages (`Hexta.PushCampaigns.*`). The Flutter package has its own
 [CHANGELOG](clients/flutter/hexta_push/CHANGELOG.md); the npm packages list theirs in their READMEs.
 
-Nothing is published yet; versions start with the first release.
+## 0.9.0 – first published release
 
-## Unreleased
-
-Fixes found while integrating the packages into the first product ([API design, section 12](docs/api-design.md)).
+The first version on nuget.org and npm. The changes below are against the unpublished code that the first products
+built from source; anyone starting fresh can skip them. Fixes found while integrating the packages into the first product ([API design, section 12](docs/api-design.md)).
 
 ### Changed
 

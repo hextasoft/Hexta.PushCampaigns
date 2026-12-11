@@ -1,0 +1,94 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  dotnet:
+    name: .NET (net8.0, net10.0, net11.0)
+    runs-on: ubuntu-latest
+    env:
+      CI: true
+      DOTNET_NOLOGO: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+            11.0.x
+      - name: Build (warnings are errors)
+        run: dotnet build Hexta.PushCampaigns.slnx -c Release
+      - name: Test
+        run: dotnet test --solution Hexta.PushCampaigns.slnx -c Release --no-build
+      - name: Pack (check the packages build)
+        run: dotnet pack Hexta.PushCampaigns.slnx -c Release --no-build -o artifacts/nuget
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nuget
+          path: artifacts/nuget
+
+  web:
+    name: Core and React (npm)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: clients
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: clients/package-lock.json
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+
+  angular:
+    name: Angular
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: clients/angular
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            clients/package-lock.json
+            clients/angular/package-lock.json
+      - name: Install the core's dependencies (the Angular workspace builds it first)
+        run: npm ci
+        working-directory: clients
+      - run: npm ci
+      - run: npm test -- --watch=false
+      - run: npm run build
+
+  flutter:
+    name: Flutter
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: clients/flutter/hexta_push
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - run: flutter pub get
+      - run: flutter analyze
+      - run: flutter test
