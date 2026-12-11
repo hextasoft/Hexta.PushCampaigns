@@ -3,7 +3,10 @@
 Provider-agnostic push notification delivery for .NET, with Firebase Cloud Messaging (FCM) and Web Push (browsers,
 without Firebase) as providers.
 
-> **Pre-release.** Nothing is published yet and the API may still change. The packages are not on nuget.org.
+> **0.9.x.** The packages are on nuget.org and npm. The API may still change before 1.0.
+
+**Going to production?** Read [Going to production](docs/hosting.md): the secret key, push keys, and where campaign
+pictures are stored (a server folder, S3, MinIO, Cloudflare R2 or Azure Blob).
 
 | Package | What it is |
 |---|---|
@@ -63,6 +66,7 @@ Web Push signs every request with a VAPID key pair (`PushCampaigns:WebPush:Publi
 
 ## Documentation
 
+- [Going to production](docs/hosting.md)
 - [Architecture](docs/architecture.md)
 - [Public API design](docs/api-design.md)
 - [Campaigns design](docs/campaigns-design.md) and [HTTP API](docs/http-api.md)
@@ -122,7 +126,7 @@ The SDK version is pinned in `global.json` (see [ADR 0007](docs/adr/0007-sdk-and
 
 ## Support
 
-Questions and bug reports: open an issue on GitHub once the repository is public, or email support@hextasoft.com.
+Questions and bug reports: open an issue on GitHub, or email support@hextasoft.com.
 Please report security problems privately to the same address, not in a public issue.
 
 ## Licence
