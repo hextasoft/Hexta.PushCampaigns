@@ -8,6 +8,8 @@
     <!-- Optional picture processor (ADR 0014). MIT; lib/net6.0, net9.0 and net10.0. Native assets for Linux
          containers are the application's choice (SkiaSharp.NativeAssets.Linux.NoDependencies), see the README. -->
     <PackageVersion Include="SkiaSharp" Version="4.153.1" />
+    <!-- Tests only: the native library for Linux (CI runs on Ubuntu). Same version as SkiaSharp. -->
+    <PackageVersion Include="SkiaSharp.NativeAssets.Linux.NoDependencies" Version="4.153.1" />
     <!-- The Web Push provider uses only the base class library for its cryptography (ADR 0012); its HTTP client comes
          from IHttpClientFactory (Microsoft.Extensions.Http, per framework below). -->
 
