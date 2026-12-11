@@ -2,8 +2,8 @@ name: Release
 
 # Publishes every package when a version tag (v0.9.0) is pushed. The tag must match <VersionPrefix> in
 # Directory.Build.props and the npm package versions. nuget.org uses Trusted Publishing: the job swaps its GitHub
-# identity for a short-lived key, so no NuGet key is stored here. npm uses the NPM_TOKEN repository secret. The
-# "release" environment asks the owner to approve each run before it publishes.
+# identity for a short-lived key, so no NuGet key is stored here. npm uses its own Trusted Publishing the same way, so no
+# npm token is stored either. The "release" environment asks the owner to approve each run before it publishes.
 
 on:
   push:
@@ -82,13 +82,12 @@ jobs:
     environment: release
     permissions:
       contents: read
-      id-token: write   # npm provenance: the package page links back to this build
+      id-token: write   # npm Trusted Publishing and provenance (the package page links back to this build)
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-          registry-url: https://registry.npmjs.org
       - name: Core and React
         working-directory: clients
         run: |
@@ -101,9 +100,11 @@ jobs:
           npm ci
           npm test -- --watch=false
           npm run build
+      - name: npm 11.5.1 or later (needed for Trusted Publishing)
+        run: |
+          npm --version
+          node -e "const [a,b,c]=process.argv[1].split('.').map(Number);process.exit(a>11||(a===11&&(b>5||(b===5&&c>=1)))?0:1)" "$(npm --version)" || npm install -g npm@11
       - name: Publish (core first, because React and Angular depend on it)
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         # A version already on npm is skipped, so a run that stopped part-way can be run again.
         run: |
           for dir in ./clients/core ./clients/react ./clients/angular/dist/push-campaigns; do
