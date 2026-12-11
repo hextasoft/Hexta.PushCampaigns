@@ -58,10 +58,12 @@ Web Push signs every request with a VAPID key pair (`PushCampaigns:WebPush:Publi
 - **The public key also goes to your web app**, which passes it to the browser when subscribing
   (`applicationServerKey`). It is not secret.
 - **Keep the same keys.** A browser subscription is tied to the public key it was made with. If you change the keys,
-  every existing subscription stops working and each browser has to subscribe again. The push services answer 403:
-  where some recipients of a send still succeed, the refused ones are flagged for removal (`ShouldRemoveToken`);
-  where every recipient of a send is refused, the library reports an authentication failure and keeps them, so a key
-  mistake can't wipe your list — delete them yourself if the change was deliberate. Use one pair per environment
+  every existing subscription stops working and each browser has to subscribe again. The push services answer 403,
+  and a refused subscription is flagged for removal (`ShouldRemoveToken`). One guard: when a single send has at least
+  two recipients that got an answer and every one of them was refused, the library treats it as a problem with your
+  keys, reports an authentication failure and keeps them. A send to one browser at a time (campaigns send one
+  notification per person) doesn't get that guard, so after a key change those browsers are removed. Use one pair per
+  environment
   (development, staging, production) and keep it.
 
 ## Documentation
@@ -127,6 +129,7 @@ The SDK version is pinned in `global.json` (see [ADR 0007](docs/adr/0007-sdk-and
 ## Support
 
 Questions and bug reports: open an issue on GitHub, or email support@hextasoft.com.
+Contributing: see [CONTRIBUTING.md](CONTRIBUTING.md); every change updates the wiki and docs too.
 Please report security problems privately to the same address, not in a public issue.
 
 ## Licence

@@ -165,7 +165,7 @@ Campaign:
 People (`?details=true`, and the CSV):
 
 ```json
-{ "items": [ { "name": "Meena Stores", "reference": "p01", "status": "delivered", "reason": null,
+{ "items": [ { "name": "Example Shop", "reference": "p01", "status": "delivered", "reason": null,
                "device": "android", "devices": [ "android" ], "language": "ta", "atUtc": "2026-12-01T13:10:14Z" } ],
   "total": 14, "page": 1, "pageSize": 50 }
 ```

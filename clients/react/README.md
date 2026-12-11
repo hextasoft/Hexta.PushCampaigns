@@ -7,7 +7,7 @@ endpoints of `Hexta.PushCampaigns.AspNetCore` ([HTTP contract](../../docs/http-a
 pages ([`@hexta/push-campaigns`](../angular/projects/push-campaigns/README.md)) do: both are built on
 [`@hexta/push-campaigns-core`](../core/README.md), with the same labels, rules and theming variables.
 
-> **Pre-release.** Not on npmjs.com yet; the API may still change.
+> **0.9.x.** On npm; the API may still change before 1.0.
 
 - React 18.2 or later, or React 19 (function components and hooks only; the tests run on both).
 - Dependency: `@hexta/push-campaigns-core`. Peer dependencies: `react`, `react-dom`. Nothing else: no router, no
@@ -18,7 +18,11 @@ pages ([`@hexta/push-campaigns`](../angular/projects/push-campaigns/README.md)) 
 
 ## Install
 
-Until it is published, build it and install the folders:
+```bash
+npm install @hexta/push-campaigns-react     # brings @hexta/push-campaigns-core with it
+```
+
+To build it from source instead:
 
 ```bash
 cd clients                 # npm workspace: core and react

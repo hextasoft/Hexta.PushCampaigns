@@ -20,8 +20,8 @@ Nothing in the package names a product. Decision record: [ADR 0013](../../../doc
 dependencies:
   hexta_push:
     git:
-      url: <repository url>
-      ref: <tag or commit>
+      url: https://github.com/hextasoft/Hexta.PushCampaigns.git
+      ref: v0.9.1
       path: clients/flutter/hexta_push
 ```
 
@@ -51,8 +51,10 @@ HextaPushConfig buildPushConfig() => HextaPushConfig(
   color: const Color(0xFF1565C0),
   // PUT /devices { token, platform, language, timeZone }. Throw if the call fails: it is tried again later.
   onToken: (registration) => api.putDevice(registration.toJson()),
-  // POST /opened { campaignId, openToken }
-  onOpen: (campaignId, {openToken, link}) => api.postOpened(campaignId, openToken),
+  // POST /opened { campaignId, openToken }. Test sends carry no open token: skip those.
+  onOpen: (campaignId, {openToken, link}) async {
+    if (openToken != null) await api.postOpened(campaignId, openToken);
+  },
   // POST /delivered { campaignId, openToken }, sent by the package itself (also from the background handler).
   deliveredUrl: Uri.parse('https://api.example.com/push/delivered'),
   // The link is a configured key ("plan") or an https address: the app maps keys to its routes.
@@ -201,8 +203,7 @@ Per platform:
   Android draws it itself in the background (no big picture, Firebase's default channel) and the package doesn't
   draw it again.
 - **iPhone: an alert** (`aps.alert` title and body) plus the same data keys, with `"mutable-content": 1` on every
-  campaign push, so the extension can attach the picture and report "delivered" (with a picture only, pushes without
-  one are never reported as delivered).
+  campaign push, with or without a picture, so the extension can attach the picture and report "delivered".
 
 An FCM HTTP v1 example for each:
 
