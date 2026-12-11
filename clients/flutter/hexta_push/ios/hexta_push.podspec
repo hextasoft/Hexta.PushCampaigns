@@ -1,6 +1,6 @@
 Pod::Spec.new do |s|
   s.name             = 'hexta_push'
-  s.version          = '0.9.1'
+  s.version          = '0.9.2'
   s.summary          = 'Push campaign client: time zone, dark mode and cache folder for the Dart side.'
   s.description      = 'The native part of the hexta_push Flutter package.'
   s.homepage         = 'https://hextasoft.com'

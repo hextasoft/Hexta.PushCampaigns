@@ -25,7 +25,7 @@
   <PropertyGroup>
     <IsPackable>false</IsPackable>
     <!-- One version for every .NET and npm package; the release workflow checks the tag matches it. -->
-    <VersionPrefix>0.9.1</VersionPrefix>
+    <VersionPrefix>0.9.2</VersionPrefix>
     <Authors>HextaSoft Digital Solutions</Authors>
     <Company>HextaSoft Digital Solutions</Company>
     <Product>Hexta.PushCampaigns</Product>

@@ -3,7 +3,7 @@ description: >-
   Push campaign client for Flutter apps: notification channels, big pictures
   (light and dark), tap to link, "delivered" and "opened" reports, and device
   registration with language and time zone, driven by configuration.
-version: 0.9.1
+version: 0.9.2
 publish_to: none
 
 environment:
