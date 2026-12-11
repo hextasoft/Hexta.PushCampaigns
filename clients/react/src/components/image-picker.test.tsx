@@ -103,7 +103,10 @@ describe('ImagePicker', () => {
     expect(server.callsTo('POST /images')).toHaveLength(0);
     expect(screen.getByRole('button', { name: 'Choose Light mode picture' }).hasAttribute('disabled')).toBe(true);
 
-    // Move the frame down with the keyboard: 10 pixels per press (1 % of 1000).
+    // Wait until the cropper has reported its starting frame (centred: y 250), or a key press can be lost on a slow
+    // machine. Then move the frame down with the keyboard: 10 pixels per press (1 % of 1000).
+    const upload = screen.getByRole('button', { name: 'Upload cropped picture' }) as HTMLButtonElement;
+    await waitFor(() => expect(upload.disabled).toBe(false));
     const frame = screen.getByRole('group', { name: 'Crop area. Use the arrow keys to move it.' });
     fireEvent.keyDown(frame, { key: 'ArrowDown' });
     await uploadWhenReady();
