@@ -104,7 +104,15 @@ jobs:
       - name: Publish (core first, because React and Angular depend on it)
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        # A version already on npm is skipped, so a run that stopped part-way can be run again.
         run: |
-          npm publish ./clients/core --access public --provenance
-          npm publish ./clients/react --access public --provenance
-          npm publish ./clients/angular/dist/push-campaigns --access public --provenance
+          for dir in ./clients/core ./clients/react ./clients/angular/dist/push-campaigns; do
+            name=$(node -p "require('$dir/package.json').name")
+            version=$(node -p "require('$dir/package.json').version")
+            # Ask for the exact version: npm's package summary can still say "not found" for a minute after a first publish.
+            if curl -sf -o /dev/null "https://registry.npmjs.org/${name/\//%2f}/$version"; then
+              echo "$name@$version is already on npm, skipping it"
+            else
+              npm publish "$dir" --access public --provenance
+            fi
+          done
