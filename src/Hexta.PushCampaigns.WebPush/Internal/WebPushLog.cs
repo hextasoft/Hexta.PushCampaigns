@@ -22,4 +22,7 @@ internal static partial class WebPushLog
 
     [LoggerMessage(205, LogLevel.Warning, "Web Push: {Host} answered {StatusCode} saying the VAPID token is invalid; subscriptions are kept. Check the PushCampaigns:WebPush keys and subject")]
     public static partial void JwtRejected(ILogger logger, string host, int statusCode);
+
+    [LoggerMessage(206, LogLevel.Warning, "Web Push: {Host} refused {Count} subscriptions with 403 before this server's VAPID keys had worked there since start-up; they are kept. If the PushCampaigns:WebPush keys were changed, browsers that subscribed with the old keys can't receive messages until they subscribe again")]
+    public static partial void RefusedBeforeKeysWorked(ILogger logger, string host, int count);
 }

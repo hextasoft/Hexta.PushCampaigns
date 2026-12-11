@@ -3,6 +3,19 @@
 Changes to the .NET packages (`Hexta.PushCampaigns.*`). The Flutter package has its own
 [CHANGELOG](clients/flutter/hexta_push/CHANGELOG.md); the npm packages list theirs in their READMEs.
 
+## Unreleased
+
+### Fixed
+
+- **A Web Push key change no longer removes campaign browsers.** Campaigns send one notification per person, so the
+  "every recipient of a call was refused" guard never applied to them, and after a VAPID key change every browser
+  that answered 403 was flagged for removal and marked inactive. Now a 403 removes a subscription only at a push
+  service (Google, Mozilla, Apple, Microsoft) where this server's keys have already worked since the app started.
+  Anywhere else the result is `AuthenticationFailed` (code `Forbidden`, not retryable), the subscription is kept, and
+  warning 206 names the push service and the count. Subscriptions made with old keys are still removed once browsers
+  with the current keys succeed at the same push service. See [ADR 0012](docs/adr/0012-web-push-provider.md),
+  decision 8.
+
 ## 0.9.1
 
 ### Changed

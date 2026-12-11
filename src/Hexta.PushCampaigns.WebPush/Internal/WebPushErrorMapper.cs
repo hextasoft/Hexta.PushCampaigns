@@ -29,7 +29,8 @@ internal static class WebPushErrorMapper
 
         // 403 for one subscription: it was made with a different VAPID public key, so it can never receive this
         // server's messages (like Firebase's SenderIdMismatch). The provider turns it back into AuthorizationRefused
-        // when the answer names the JWT or when every recipient in the call was refused (ADR 0012, decision 8).
+        // when the answer names the JWT or when every recipient in the call was refused (ADR 0012, decision 8), and
+        // into RefusedBeforeKeysWorked at a push service that hasn't accepted this server's keys since start-up.
         403 => Error(
             PushErrorCategory.TokenNotRegistered, "The browser subscription was made with a different VAPID key.", "Forbidden"),
 
@@ -46,6 +47,15 @@ internal static class WebPushErrorMapper
         PushErrorCategory.AuthenticationFailed,
         "The push service rejected the VAPID authorization.",
         status == 401 ? "Unauthorized" : "Forbidden");
+
+    /// <summary>
+    /// A 403 from a push service that hasn't yet accepted this server's VAPID keys: it may be our keys (for example
+    /// after a key change), so the subscription is kept.
+    /// </summary>
+    public static PushError RefusedBeforeKeysWorked() => Error(
+        PushErrorCategory.AuthenticationFailed,
+        "The push service refused the message before this server's VAPID key had worked there; the subscription is kept.",
+        "Forbidden");
 
     public static PushError InvalidSubscription() =>
         Error(PushErrorCategory.InvalidToken, "The token is not a valid Web Push subscription.", "InvalidSubscription");
