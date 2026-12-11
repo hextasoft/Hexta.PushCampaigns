@@ -35,7 +35,7 @@ public sealed class ErrorMappingTests
     [Theory]
     [InlineData(HttpStatusCode.Gone, true)]
     [InlineData(HttpStatusCode.NotFound, true)]
-    [InlineData(HttpStatusCode.Forbidden, true)]
+    [InlineData(HttpStatusCode.Forbidden, false)] // our keys haven't worked at this push service yet: kept
     [InlineData(HttpStatusCode.Unauthorized, false)]
     [InlineData(HttpStatusCode.RequestEntityTooLarge, false)]
     public async Task Only_expired_subscriptions_are_flagged_for_removal(HttpStatusCode status, bool remove)
@@ -192,16 +192,85 @@ public sealed class ErrorMappingTests
     }
 
     [Fact]
-    public async Task A_single_403_flags_the_subscription_for_removal()
+    public async Task A_single_403_flags_the_subscription_for_removal_once_our_keys_have_worked_at_that_push_service()
+    {
+        using var working = new TestBrowser("https://fcm.googleapis.com/fcm/send/working");
+        using var stale = new TestBrowser("https://fcm.googleapis.com/fcm/send/stale");
+        var pushService = new FakePushService
+        {
+            Respond = (request, call) => request.Uri.AbsolutePath.EndsWith("stale", StringComparison.Ordinal)
+                ? Forbidden("VapidPkHashMismatch")
+                : FakePushService.Created(call),
+        };
+        await using var serviceProvider = TestHost.Build(pushService);
+        var push = serviceProvider.GetRequiredService<IPushNotificationService>();
+
+        Assert.True((await push.SendAsync(PushNotification.ToDevice(working.Token, "Hi"), Ct)).Succeeded);
+        var result = await push.SendAsync(PushNotification.ToDevice(stale.Token, "Hi"), Ct);
+
+        var refused = Assert.Single(result.Deliveries);
+        Assert.Equal(PushErrorCategory.TokenNotRegistered, refused.Error!.Category);
+        Assert.True(refused.ShouldRemoveToken);
+    }
+
+    [Fact]
+    public async Task A_single_403_before_our_keys_have_worked_at_that_push_service_keeps_the_subscription()
     {
         using var browser = new TestBrowser();
+        var logs = new ListLoggerFactory();
         var pushService = new FakePushService { Respond = (_, _) => Forbidden("VapidPkHashMismatch") };
-        await using var serviceProvider = TestHost.Build(pushService);
+        await using var serviceProvider = TestHost.Build(pushService, logs: logs);
         var push = serviceProvider.GetRequiredService<IPushNotificationService>();
 
         var result = await push.SendAsync(PushNotification.ToDevice(browser.Token, "Hi"), Ct);
 
-        Assert.True(Assert.Single(result.Deliveries).ShouldRemoveToken);
+        var refused = Assert.Single(result.Deliveries);
+        Assert.Equal(PushErrorCategory.AuthenticationFailed, refused.Error!.Category);
+        Assert.False(refused.ShouldRemoveToken);
+        Assert.False(refused.Error.IsRetryable);
+        var warning = Assert.Single(logs.Messages, x => x.Contains("before this server's VAPID keys had worked", StringComparison.Ordinal));
+        Assert.DoesNotContain(TestHost.Keys.PrivateKey, warning, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task After_a_key_change_one_browser_per_send_keeps_every_subscription()
+    {
+        // Campaigns send one notification per person, so each call has one browser: the all-refused guard can't see
+        // that everyone is refused. Every browser subscribed with the old keys answers 403.
+        var browsers = Enumerable.Range(0, 5)
+            .Select(index => new TestBrowser($"https://fcm.googleapis.com/fcm/send/subscription-{index}"))
+            .ToList();
+        var pushService = new FakePushService { Respond = (_, _) => Forbidden("the key in the authorization header does not correspond to the sender used to subscribe this user.") };
+        await using var serviceProvider = TestHost.Build(pushService);
+        var push = serviceProvider.GetRequiredService<IPushNotificationService>();
+
+        var batch = await push.SendBatchAsync([.. browsers.Select(x => PushNotification.ToDevice(x.Token, "Hi"))], Ct);
+
+        Assert.Equal(5, batch.Results.Count);
+        Assert.All(batch.Results, result => Assert.All(result.Deliveries, delivery =>
+        {
+            Assert.Equal(PushErrorCategory.AuthenticationFailed, delivery.Error!.Category);
+            Assert.False(delivery.ShouldRemoveToken);
+        }));
+        browsers.ForEach(x => x.Dispose());
+    }
+
+    [Fact]
+    public async Task Keys_working_at_one_push_service_do_not_count_for_another()
+    {
+        using var chrome = new TestBrowser("https://fcm.googleapis.com/fcm/send/chrome");
+        using var safari = new TestBrowser("https://web.push.apple.com/safari");
+        var pushService = new FakePushService
+        {
+            Respond = (request, call) => request.Uri.Host == "web.push.apple.com" ? Forbidden("refused") : FakePushService.Created(call),
+        };
+        await using var serviceProvider = TestHost.Build(pushService);
+        var push = serviceProvider.GetRequiredService<IPushNotificationService>();
+
+        Assert.True((await push.SendAsync(PushNotification.ToDevice(chrome.Token, "Hi"), Ct)).Succeeded);
+        var result = await push.SendAsync(PushNotification.ToDevice(safari.Token, "Hi"), Ct);
+
+        Assert.False(Assert.Single(result.Deliveries).ShouldRemoveToken);
     }
 
     [Theory]

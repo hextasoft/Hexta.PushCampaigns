@@ -104,10 +104,18 @@ about 60 lines, and RFC 8291 Appendix A gives a full test vector.
      `ExpiredJwtToken`).
 
    Either case logs one warning per call (push-service host and count or status only, never keys or the answer text).
-   A single-recipient call has no other recipients to compare with, so a lone 403 that doesn't name the JWT is still
-   removed. The start-up check (decision 10) catches keys that are malformed or don't belong together; a valid pair
-   that differs from the one browsers subscribed with (changed keys) makes those subscriptions unusable anyway, and
-   they are removed as they are sent to (see "Keys" in the README).
+
+   **Amended in 0.9.2: a 403 removes only at a push service that has accepted our keys.** A single-recipient call has
+   no other recipients to compare with, and campaigns send one notification per person, so the all-refused rule never
+   applied to them: after a key change every campaign browser was removed. Now the provider remembers, for the life of
+   the process, each push-service host that has answered 2xx to this server. A plain 403 (not naming the JWT) is
+   `TokenNotRegistered` only at such a host; anywhere else it is `AuthenticationFailed` (code `Forbidden`, not
+   retryable), the subscription is kept, and one warning per call names the host and count. Changing the keys needs a
+   restart (the signer reads them once), so a restart with new keys starts with no proven hosts and removes nothing;
+   once some browsers subscribed with the new keys succeed at a host, older subscriptions there that answer 403 are
+   removed, because they can never receive this server's messages. A host where no subscription ever succeeds keeps
+   its 403 subscriptions; they are counted as failed, not removed. The start-up check (decision 10) still catches keys
+   that are malformed or don't belong together.
 
    Messages are fixed library text; the response body (which may echo the endpoint) is never put in results or logs,
    and it is read only for that 1 KB "JWT" check.

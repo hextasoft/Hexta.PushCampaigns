@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
@@ -21,6 +22,12 @@ internal sealed class WebPushProvider : IPushNotificationProvider
     public const int MinRecipientsForAuthorizationGuard = 2;
 
     private const int MaxErrorBodyBytes = 1024;
+
+    // Push service hosts that accepted this server's VAPID keys at least once since the process started. A plain 403
+    // removes a subscription only at such a host: anywhere else it may be our keys that are wrong (for example after
+    // a key change, which needs a restart), so the subscription is kept. Campaigns send one browser per call, where
+    // the all-refused guard below can't help.
+    private readonly ConcurrentDictionary<string, bool> _hostsAcceptingOurKeys = new(StringComparer.OrdinalIgnoreCase);
 
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly VapidSigner _signer;
@@ -95,12 +102,22 @@ internal sealed class WebPushProvider : IPushNotificationProvider
 
     /// <summary>
     /// A 403 for one subscription means it was made with a different VAPID key, so it is flagged for removal (ADR 0012,
-    /// decision 8). If every recipient that got an answer in this call (at least two) was refused with 401 or 403, the
-    /// problem is this server's keys, not the subscriptions: they are reported as authentication failures and kept, and
-    /// one warning is logged. A 401/403 whose answer names the JWT is an authentication failure too (one warning per call).
+    /// decision 8), but only at a push service host that has accepted this server's keys since the process started;
+    /// before that, the 403 may be about our keys, so the subscription is kept (one warning per call). If every
+    /// recipient that got an answer in this call (at least two) was refused with 401 or 403, the problem is this
+    /// server's keys, not the subscriptions: they are reported as authentication failures and kept, and one warning is
+    /// logged. A 401/403 whose answer names the JWT is an authentication failure too (one warning per call).
     /// </summary>
     private PushDelivery[] ApplyAuthorizationGuard(SendOutcome[] outcomes)
     {
+        foreach (var outcome in outcomes)
+        {
+            if (outcome is { Status: >= 200 and <= 299, Host: { } host })
+            {
+                _hostsAcceptingOurKeys.TryAdd(host, true);
+            }
+        }
+
         var answered = outcomes.Where(x => x.Status != 0).ToList();
         var everyoneRefused = answered.Count >= MinRecipientsForAuthorizationGuard &&
                               answered.TrueForAll(x => x.Status is 401 or 403);
@@ -115,12 +132,30 @@ internal sealed class WebPushProvider : IPushNotificationProvider
         }
 
         var deliveries = new PushDelivery[outcomes.Length];
+        var keptUnproven = 0;
+        string? unprovenHost = null;
         for (var index = 0; index < outcomes.Length; index++)
         {
             var outcome = outcomes[index];
-            deliveries[index] = everyoneRefused && outcome.Status == 403
-                ? PushDelivery.Failure(outcome.Delivery.Recipient, WebPushErrorMapper.AuthorizationRefused(outcome.Status))
-                : outcome.Delivery;
+            if (everyoneRefused && outcome.Status == 403)
+            {
+                deliveries[index] = PushDelivery.Failure(outcome.Delivery.Recipient, WebPushErrorMapper.AuthorizationRefused(outcome.Status));
+            }
+            else if (outcome is { Status: 403, JwtRejected: false, Host: { } host } && !_hostsAcceptingOurKeys.ContainsKey(host))
+            {
+                deliveries[index] = PushDelivery.Failure(outcome.Delivery.Recipient, WebPushErrorMapper.RefusedBeforeKeysWorked());
+                keptUnproven++;
+                unprovenHost ??= host;
+            }
+            else
+            {
+                deliveries[index] = outcome.Delivery;
+            }
+        }
+
+        if (keptUnproven > 0 && !everyoneRefused)
+        {
+            WebPushLog.RefusedBeforeKeysWorked(_logger, unprovenHost!, keptUnproven);
         }
 
         return deliveries;
