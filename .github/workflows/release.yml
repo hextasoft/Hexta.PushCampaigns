@@ -101,7 +101,7 @@ jobs:
           npm ci
           npm test -- --watch=false
           npm run build
-      - name: Publish (core first: React and Angular depend on it)
+      - name: Publish (core first, because React and Angular depend on it)
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
