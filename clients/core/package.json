@@ -4,6 +4,15 @@
   "description": "Framework-free TypeScript for push campaigns: the HTTP shapes and a fetch client for the Hexta.PushCampaigns.AspNetCore endpoints, editor and report logic, picture planning and cropping, labels, and a browser Web Push subscribe helper.",
   "license": "MIT",
   "author": "HextaSoft Digital Solutions <support@hextasoft.com>",
+  "homepage": "https://github.com/hextasoft/Hexta.PushCampaigns#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/hextasoft/Hexta.PushCampaigns.git",
+    "directory": "clients/core"
+  },
+  "bugs": {
+    "url": "https://github.com/hextasoft/Hexta.PushCampaigns/issues"
+  },
   "keywords": ["push", "notifications", "campaigns", "web-push", "fcm"],
   "type": "module",
   "sideEffects": false,

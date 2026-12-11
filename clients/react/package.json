@@ -4,6 +4,15 @@
   "description": "React pages for push campaigns: list, editor with languages, pictures, audience builder and preview, and the delivery report. Works with the Hexta.PushCampaigns.AspNetCore endpoints.",
   "license": "MIT",
   "author": "HextaSoft Digital Solutions <support@hextasoft.com>",
+  "homepage": "https://github.com/hextasoft/Hexta.PushCampaigns#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/hextasoft/Hexta.PushCampaigns.git",
+    "directory": "clients/react"
+  },
+  "bugs": {
+    "url": "https://github.com/hextasoft/Hexta.PushCampaigns/issues"
+  },
   "keywords": [
     "react",
     "push",
