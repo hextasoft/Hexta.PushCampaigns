@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+The package is versioned with the rest of Hexta.PushCampaigns: use the git tag of the release (for example `v0.9.1`).
+
+## 0.9.1
 
 - **The app's own notifications plugin.** `HextaPush(config, notifications: plugin)` is now documented for apps, not
   only tests: with `appForwardsEvents` the package creates channels and draws campaign pushes through the instance the

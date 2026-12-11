@@ -126,8 +126,10 @@ typedef HextaPushChannelEnabledCheck =
 ///   defaultChannelId: 'offers',
 ///   androidIcon: '@drawable/ic_stat_notify',
 ///   onToken: (registration) => api.putDevice(registration.toJson()),
-///   onOpen: (campaignId, {openToken, link}) =>
-///       api.reportOpened(campaignId, openToken),
+///   onOpen: (campaignId, {openToken, link}) async {
+///     // Test sends carry no open token.
+///     if (openToken != null) await api.reportOpened(campaignId, openToken);
+///   },
 ///   deliveredUrl: Uri.parse('https://api.example.com/push/delivered'),
 ///   onLink: (link) => router.go(routeForLink(link)),
 /// );

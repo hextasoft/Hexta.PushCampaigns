@@ -6,7 +6,7 @@ preview, test send) and a delivery report. They talk to the endpoints of `Hexta.
 ([HTTP contract](../../../../docs/http-api.md)) and know nothing about the product they run in: the product configures
 them and maps its own colours onto them.
 
-> **Pre-release.** Not on npmjs.com yet; the API may still change.
+> **0.9.x.** On npm; the API may still change before 1.0.
 
 - Angular 22 (standalone components, `OnPush`, signals, `httpResource`).
 - Peer dependencies: `@angular/core`, `@angular/common`, `@angular/router` 22.2 or later, and `rxjs` 7.8. The picture
@@ -18,7 +18,11 @@ them and maps its own colours onto them.
 
 ## Install
 
-Until it is published, build it and install the folder:
+```bash
+npm install @hexta/push-campaigns           # brings @hexta/push-campaigns-core with it
+```
+
+To build it from source instead:
 
 ```bash
 cd clients && npm ci && npm run build -w core   # the shared core first (npm workspace)
@@ -72,7 +76,7 @@ Text can be changed one key at a time:
 providePushCampaigns({
   apiBaseUrl: '/api/push',
   sender: 'tenant',
-  labels: { listTitle: 'Offers to customers', appName: 'Sharma Stores', testSend: 'Send a test to my phone' },
+  labels: { listTitle: 'Offers to customers', appName: 'Example Shop', testSend: 'Send a test to my phone' },
 });
 ```
 

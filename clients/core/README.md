@@ -8,7 +8,7 @@ The Angular pages ([`@hexta/push-campaigns`](../angular/projects/push-campaigns/
 ([`@hexta/push-campaigns-react`](../react/README.md)) are both built on it, so both follow the server the same way.
 A product with another framework (Vue, Svelte, plain TypeScript) can build its own pages on it.
 
-> **Pre-release.** Not on npmjs.com yet; the API may still change.
+> **0.9.x.** On npm; the API may still change before 1.0.
 
 - TypeScript, ES2022, ESM only, with type declarations. No runtime dependencies.
 - Runs in browsers. The logic and the client also run in Node 18+ (anything with `fetch`, `FormData` and `Intl`);
@@ -16,7 +16,11 @@ A product with another framework (Vue, Svelte, plain TypeScript) can build its o
 
 ## Install
 
-Until it is published, build it and install the folder:
+```bash
+npm install @hexta/push-campaigns-core
+```
+
+To build it from source instead:
 
 ```bash
 cd clients                        # npm workspace: core and react
