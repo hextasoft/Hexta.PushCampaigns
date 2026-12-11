@@ -1,6 +1,6 @@
 {
   "name": "@hexta/push-campaigns-core",
-  "version": "0.9.1",
+  "version": "0.9.2",
   "description": "Framework-free TypeScript for push campaigns: the HTTP shapes and a fetch client for the Hexta.PushCampaigns.AspNetCore endpoints, editor and report logic, picture planning and cropping, labels, and a browser Web Push subscribe helper.",
   "license": "MIT",
   "author": "HextaSoft Digital Solutions <support@hextasoft.com>",

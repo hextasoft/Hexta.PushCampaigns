@@ -3,7 +3,7 @@
 Changes to the .NET packages (`Hexta.PushCampaigns.*`). The Flutter package has its own
 [CHANGELOG](clients/flutter/hexta_push/CHANGELOG.md); the npm packages list theirs in their READMEs.
 
-## Unreleased
+## 0.9.2
 
 ### Fixed
 
@@ -15,6 +15,8 @@ Changes to the .NET packages (`Hexta.PushCampaigns.*`). The Flutter package has 
   warning 206 names the push service and the count. Subscriptions made with old keys are still removed once browsers
   with the current keys succeed at the same push service. See [ADR 0012](docs/adr/0012-web-push-provider.md),
   decision 8.
+
+The npm and Flutter packages move to 0.9.2 with the .NET ones and have no changes of their own.
 
 ## 0.9.1
 

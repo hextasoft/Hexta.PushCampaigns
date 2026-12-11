@@ -1,6 +1,10 @@
 # Changelog
 
-The package is versioned with the rest of Hexta.PushCampaigns: use the git tag of the release (for example `v0.9.1`).
+The package is versioned with the rest of Hexta.PushCampaigns: use the git tag of the release (for example `v0.9.2`).
+
+## 0.9.2
+
+No changes to the Flutter package; it moves to 0.9.2 with the .NET and npm packages.
 
 ## 0.9.1
 
