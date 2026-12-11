@@ -30,8 +30,9 @@ refuse the old VSTest mode for MTP-based test projects such as xUnit v3.
     `dotnet format --verify-no-changes` → `dotnet test -c Release` (all three frameworks) with coverage →
     `dotnet list package --vulnerable --include-transitive` (fail on any) → `dotnet pack` → upload packages.
   - Optional later: a Windows job, since consumers often deploy there.
-- Release workflow: same gates, then gitleaks secret scan, package-contents check, `dotnet nuget push` with the
-  `NUGET_API_KEY` secret (phase 7).
+- Release workflow: same gates, then gitleaks secret scan, package-contents check, `dotnet nuget push` with a
+  short-lived key from nuget.org Trusted Publishing (`NuGet/login`), so no NuGet key is stored in the repository
+  (phase 7).
 
 ## Consequences
 

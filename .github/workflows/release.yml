@@ -1,8 +1,9 @@
 name: Release
 
 # Publishes every package when a version tag (v0.9.0) is pushed. The tag must match <VersionPrefix> in
-# Directory.Build.props and the npm package versions. Keys come from repository secrets that only the account owner
-# sets (NUGET_API_KEY, NPM_TOKEN); the "release" environment asks the owner to approve each run before it publishes.
+# Directory.Build.props and the npm package versions. nuget.org uses Trusted Publishing: the job swaps its GitHub
+# identity for a short-lived key, so no NuGet key is stored here. npm uses the NPM_TOKEN repository secret. The
+# "release" environment asks the owner to approve each run before it publishes.
 
 on:
   push:
@@ -36,6 +37,9 @@ jobs:
     needs: check
     runs-on: ubuntu-latest
     environment: release
+    permissions:
+      contents: read
+      id-token: write   # nuget.org Trusted Publishing swaps this identity for a short-lived key
     env:
       CI: true
       DOTNET_NOLOGO: true
@@ -57,10 +61,15 @@ jobs:
               echo "Unexpected file in $p"; exit 1
             fi
           done
+      - name: Get a short-lived nuget.org key (Trusted Publishing)
+        id: nuget-login
+        uses: NuGet/login@v1
+        with:
+          user: velkumars
       - name: Push
         run: dotnet nuget push "artifacts/nuget/*.nupkg" --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate
         env:
-          NUGET_API_KEY: ${{ secrets.NUGET_API_KEY }}
+          NUGET_API_KEY: ${{ steps.nuget-login.outputs.NUGET_API_KEY }}
       - uses: actions/upload-artifact@v4
         with:
           name: nuget
