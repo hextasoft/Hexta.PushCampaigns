@@ -56,7 +56,8 @@ describe('CampaignEditor', () => {
       festival: null,
     });
     expect(created).toEqual(['new-1']);
-    expect(dirty.at(-1)).toBe(false);
+    // The editor reports "no unsaved changes" from an effect after the save renders, so wait for it.
+    await waitFor(() => expect(dirty.at(-1)).toBe(false));
 
     const askedBefore = asked.length;
     fireEvent.click(screen.getByRole('button', { name: 'Send' }));
