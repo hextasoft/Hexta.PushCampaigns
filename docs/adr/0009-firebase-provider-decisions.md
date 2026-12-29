@@ -22,7 +22,8 @@ before phase 3. Facts that shaped the answers (checked in the FirebaseAdmin 3.7.
    produces the same failure on every send. This differs from `InvalidArgument`, which FCM also returns for a bad
    payload: removing tokens on `InvalidArgument` could wipe valid tokens because of a bug in the message, so that
    stays `ProviderRejected` and the token is kept. `ProviderCode` still says `SenderIdMismatch`, so an application
-   that suspects it is using the wrong project can tell the two apart.
+   that suspects it is using the wrong project can tell the two apart. *Limited on 29 Dec 2026 by
+   [ADR 0020](0020-wrong-firebase-settings.md): the token is kept until the key has reached a device.*
 2. **Testing through a thin internal seam.** The provider calls Firebase only through an internal interface with two
    methods (single send and multicast send) that returns library-level outcomes. The real implementation turns each
    `FirebaseMessagingException` into a neutral failure record (messaging code, platform code, HTTP status,

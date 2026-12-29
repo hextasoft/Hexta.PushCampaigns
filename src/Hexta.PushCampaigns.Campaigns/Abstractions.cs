@@ -482,7 +482,9 @@ public interface IPushCampaignDispatcher
     /// Sends every scheduled campaign that is due, and resumes any campaign a stopped dispatcher left half-sent
     /// (its lease expired), sending only to recipients with no recorded result. During the configured quiet hours
     /// nothing is sent: scheduled campaigns are held to the end of the window. People whose push failed for a passing
-    /// reason are tried again by later runs (<see cref="DispatcherOptions.RetryMinutes"/>).
+    /// reason are tried again by later runs (<see cref="DispatcherOptions.RetryMinutes"/>). When a campaign throws (a
+    /// provider without usable credentials, a picture store that is down), the other due campaigns are still sent; then
+    /// its exception is thrown, or an <see cref="AggregateException"/> for several.
     /// </summary>
     /// <param name="cancellationToken">Cancels the run.</param>
     /// <returns>What went out and what waits.</returns>

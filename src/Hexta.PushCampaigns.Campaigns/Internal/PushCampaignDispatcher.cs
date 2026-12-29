@@ -1,3 +1,4 @@
+using System.Runtime.ExceptionServices;
 using Microsoft.Extensions.Logging;
 
 namespace Hexta.PushCampaigns.Campaigns.Internal;
@@ -47,36 +48,63 @@ internal sealed class PushCampaignDispatcher : IPushCampaignDispatcher
         var due = await _store.GetDueCampaignsAsync(now, cancellationToken).ConfigureAwait(false);
         var sent = new List<(Guid, CampaignSummary)>();
         var deferred = new List<(Guid, DateTimeOffset)>();
+        var errors = new List<Exception>();
 
         foreach (var campaign in due)
         {
-            var leaseId = Guid.NewGuid();
-            var leaseStart = _time.GetUtcNow();
-            if (!await _store.TryLeaseAsync(campaign.Id, leaseId, leaseStart, leaseStart + _engine.Lease, cancellationToken).ConfigureAwait(false))
+            try
             {
-                CampaignLog.CampaignTaken(_logger, campaign.Id);
-                continue;
+                var outcome = await LeaseAndSendAsync(campaign, cancellationToken).ConfigureAwait(false);
+                if (outcome.Summary is { } summary)
+                {
+                    sent.Add((campaign.Id, summary));
+                }
+                else if (outcome.HeldUntil is { } until)
+                {
+                    deferred.Add((campaign.Id, until));
+                }
             }
-
-            if (!_engine.Options.Senders.For(campaign.Sender.Kind).Enabled)
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
-                await _store.TryChangeStatusAsync(campaign.Id, CampaignStatus.Sending, CampaignStatus.Cancelled, cancellationToken).ConfigureAwait(false);
-                CampaignLog.SenderTurnedOff(_logger, campaign.Id, campaign.Sender.Kind);
-                continue;
+                throw;
             }
-
-            var outcome = await SendAsync(campaign, leaseId, cancellationToken).ConfigureAwait(false);
-            if (outcome.Summary is { } summary)
+#pragma warning disable CA1031 // One campaign's error must not hold up the others; it is thrown after them.
+            catch (Exception error)
+#pragma warning restore CA1031
             {
-                sent.Add((campaign.Id, summary));
-            }
-            else if (outcome.HeldUntil is { } until)
-            {
-                deferred.Add((campaign.Id, until));
+                CampaignLog.CampaignFailed(_logger, campaign.Id, error.GetType().Name, _engine.Options.Dispatcher.LeaseSeconds);
+                errors.Add(error);
             }
         }
 
-        return new DispatchReport(sent, deferred);
+        if (errors.Count == 1)
+        {
+            ExceptionDispatchInfo.Throw(errors[0]);
+        }
+
+        return errors.Count == 0
+            ? new DispatchReport(sent, deferred)
+            : throw new AggregateException("Several campaigns could not be sent.", errors);
+    }
+
+    private async Task<(CampaignSummary? Summary, DateTimeOffset? HeldUntil)> LeaseAndSendAsync(PushCampaign campaign, CancellationToken cancellationToken)
+    {
+        var leaseId = Guid.NewGuid();
+        var leaseStart = _time.GetUtcNow();
+        if (!await _store.TryLeaseAsync(campaign.Id, leaseId, leaseStart, leaseStart + _engine.Lease, cancellationToken).ConfigureAwait(false))
+        {
+            CampaignLog.CampaignTaken(_logger, campaign.Id);
+            return (null, null);
+        }
+
+        if (!_engine.Options.Senders.For(campaign.Sender.Kind).Enabled)
+        {
+            await _store.TryChangeStatusAsync(campaign.Id, CampaignStatus.Sending, CampaignStatus.Cancelled, cancellationToken).ConfigureAwait(false);
+            CampaignLog.SenderTurnedOff(_logger, campaign.Id, campaign.Sender.Kind);
+            return (null, null);
+        }
+
+        return await SendAsync(campaign, leaseId, cancellationToken).ConfigureAwait(false);
     }
 
     public Task<int> ArchiveOldResultsAsync(CancellationToken cancellationToken = default) =>

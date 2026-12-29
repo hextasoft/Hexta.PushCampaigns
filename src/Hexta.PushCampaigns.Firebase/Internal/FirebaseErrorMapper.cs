@@ -13,7 +13,29 @@ internal static class FirebaseErrorMapper
     public static readonly TimeSpan DefaultQuotaRetryAfter = TimeSpan.FromSeconds(60);
 
     public static PushError Map(FirebaseFailure failure) =>
-        MapMessagingCode(failure) ?? (failure.IsTransportFailure ? MapTransport(failure) : MapPlatformCode(failure));
+        MapTokenError(failure) ?? MapMessagingCode(failure) ?? (failure.IsTransportFailure ? MapTransport(failure) : MapPlatformCode(failure));
+
+    /// <summary>
+    /// A device of another project, before any device got a push with this key: the key may be the wrong one, so the
+    /// device is kept (ADR 0020).
+    /// </summary>
+    public static PushError OtherProjectBeforeKeyWorked() => Error(
+        PushErrorCategory.AuthenticationFailed,
+        "The device token belongs to a different Firebase project than the server's key. The device is kept, because the key may be the wrong one.",
+        "SenderIdMismatch");
+
+    /// <summary>True when Google refused the credentials, and not when its token server had a passing problem.</summary>
+    public static bool IsKeyRefused(FirebaseFailure failure) =>
+        failure is { TokenError: not null, HttpStatus: not (408 or 429 or >= 500) };
+
+    private static PushError? MapTokenError(FirebaseFailure failure) => failure.TokenError is not { } code
+        ? null
+        : IsKeyRefused(failure)
+            ? Error(
+                PushErrorCategory.AuthenticationFailed,
+                "Google refused the Firebase key. It may be deleted or disabled, or the server's clock may be wrong.",
+                code)
+            : Error(PushErrorCategory.ProviderUnavailable, "Google's sign-in service is temporarily unavailable.", code);
 
     private static PushError? MapMessagingCode(FirebaseFailure failure) => failure.MessagingCode switch
     {

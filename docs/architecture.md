@@ -251,7 +251,8 @@ Firebase mapping (verified against the SDK's `MessagingErrorCode` and the FCM er
 | FCM | HTTP | Category | Notes |
 |---|---|---|---|
 | `Unregistered` | 404 | `TokenNotRegistered` | App uninstalled or token expired: delete it |
-| `SenderIdMismatch` | 403 | `TokenNotRegistered` | Token was issued for another Firebase project, so it can never receive this project's messages: delete it ([ADR 0009](adr/0009-firebase-provider-decisions.md)) |
+| `SenderIdMismatch` | 403 | `TokenNotRegistered` | Token was issued for another Firebase project, so it can never receive this project's messages: delete it ([ADR 0009](adr/0009-firebase-provider-decisions.md)) — **unless** the key has not reached a device since start-up: then `AuthenticationFailed`, kept, one warning ([ADR 0020](adr/0020-wrong-firebase-settings.md)) |
+| No access token (Google refused the key) | 4xx from the token server | `AuthenticationFailed` | `ProviderCode` is Google's code, such as `invalid_grant`. A 408, 429 or 5xx is `ProviderUnavailable` (ADR 0020) |
 | `InvalidArgument` | 400 | `ProviderRejected` | Could be a bad token or a bad payload; FCM does not say which in a structured way, so tokens are **not** marked for removal (removing on a payload bug would wipe valid tokens) |
 | `QuotaExceeded` | 429 | `RateLimited` | `RetryAfter` = header, or 60 s if absent (FCM asks for at least 1 minute) |
 | `Unavailable` | 503 | `ProviderUnavailable` | SDK already retried up to 4 times → `ProviderRetried = true` |
@@ -263,7 +264,8 @@ Firebase mapping (verified against the SDK's `MessagingErrorCode` and the FCM er
 | No messaging code (other API errors) | 4xx/5xx | by platform code | `InvalidArgument`/`NotFound`/`FailedPrecondition`… → `ProviderRejected`; `Unauthenticated` → `AuthenticationFailed`; `PermissionDenied` → `AuthorizationFailed`; `ResourceExhausted` → `RateLimited` (60 s default wait); `Unavailable` → `ProviderUnavailable` (already retried if HTTP 503); `Internal`/`DataLoss`/`Aborted` → `ProviderUnavailable`; `DeadlineExceeded` → `Timeout`; anything else → `Unknown` |
 
 Inside `SendEachForMulticastAsync` the SDK turns **every** exception, including cancellation, into a per-token failure
-with code `Unknown`. The provider therefore checks the cancellation token after each multicast call and throws
+with code `Unknown`. When such a failure has no cause, the provider sends one validate-only message to find out whether Google refused the
+key (ADR 0020). It also checks the cancellation token after each multicast call and throws
 `OperationCanceledException`, so a cancelled or timed-out attempt is reported as such (ADR 0009).
 
 ### How a notification maps to an FCM message (phase 3)

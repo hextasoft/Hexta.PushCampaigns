@@ -38,4 +38,11 @@ public sealed class FirebasePushOptions
     /// send reports success with a message id, but no device receives anything.
     /// </summary>
     public bool DryRun { get; set; }
+
+    /// <summary>
+    /// Asks Firebase, before the application starts, to check a message without delivering it. The application then stops
+    /// at start-up when the key is refused, it may not send, or Firebase can't be reached within 30 seconds. It can't tell
+    /// whether the devices belong to the key's project. Default false, so a short outage can't keep the application from starting.
+    /// </summary>
+    public bool CheckOnStart { get; set; }
 }

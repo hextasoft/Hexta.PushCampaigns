@@ -1,5 +1,6 @@
 using FirebaseAdmin;
 using FirebaseAdmin.Messaging;
+using Google.Apis.Auth.OAuth2.Responses;
 
 namespace Hexta.PushCampaigns.Firebase.Internal;
 
@@ -34,15 +35,23 @@ internal sealed record FirebaseSendOutcome(string? MessageId, FirebaseFailure? F
 /// <param name="HttpStatus">The HTTP status, when there was an HTTP response.</param>
 /// <param name="RetryAfter">The wait Firebase asked for (Retry-After header), if any.</param>
 /// <param name="IsTransportFailure">True when no HTTP response arrived (connection failed or timed out).</param>
+/// <param name="TokenError">
+/// Set when Google gave no access token for the credentials, so the message never reached Firebase: Google's own code,
+/// such as "invalid_grant". <paramref name="HttpStatus"/> is then the token server's.
+/// </param>
 internal sealed record FirebaseFailure(
     MessagingErrorCode? MessagingCode,
     ErrorCode PlatformCode,
     int? HttpStatus,
     TimeSpan? RetryAfter,
-    bool IsTransportFailure)
+    bool IsTransportFailure,
+    string? TokenError = null)
 {
+    private const string UnknownTokenError = "TokenRequestRefused";
+
     public static FirebaseFailure From(FirebaseMessagingException exception, DateTimeOffset now)
     {
+
         var response = exception.HttpResponse;
         TimeSpan? retryAfter = null;
         if (response?.Headers.RetryAfter is { } header)
@@ -61,6 +70,16 @@ internal sealed record FirebaseFailure(
             retryAfter,
             IsTransportFailure: response is null && exception.InnerException is HttpRequestException);
     }
+
+    /// <summary>Google refused to give an access token, or its token server failed.</summary>
+    public static FirebaseFailure From(TokenResponseException exception)
+    {
+        // Only a short OAuth code is kept: when the answer isn't OAuth's, the SDK puts the server's text in this field.
+        var code = exception.Error?.Error;
+        var isCode = code is { Length: > 0 and <= 40 } && code.All(x => char.IsAsciiLetterLower(x) || x == '_');
+        return new FirebaseFailure(
+            null, ErrorCode.Unknown, (int?)exception.StatusCode, null, IsTransportFailure: false, isCode ? code : UnknownTokenError);
+    }
 }
 
 /// <summary>The real <see cref="IFirebaseMessagingClient"/>: calls FirebaseMessaging from the container's Firebase app.</summary>
@@ -78,6 +97,10 @@ internal sealed class FirebaseMessagingClient(FirebaseClientHolder holder, TimeP
         {
             return FirebaseSendOutcome.Failed(FirebaseFailure.From(exception, timeProvider.GetUtcNow()));
         }
+        catch (TokenResponseException exception)
+        {
+            return FirebaseSendOutcome.Failed(FirebaseFailure.From(exception));
+        }
     }
 
     public async Task<IReadOnlyList<FirebaseSendOutcome>> SendMulticastAsync(
@@ -86,10 +109,51 @@ internal sealed class FirebaseMessagingClient(FirebaseClientHolder holder, TimeP
         var messaging = await holder.GetMessagingAsync(cancellationToken).ConfigureAwait(false);
         var response = await messaging.SendEachForMulticastAsync(message, dryRun, cancellationToken).ConfigureAwait(false);
         var now = timeProvider.GetUtcNow();
+        var refused = response.Responses.Any(x => !x.IsSuccess && HasNoCause(x.Exception))
+            ? await FindTokenErrorAsync(messaging, cancellationToken).ConfigureAwait(false)
+            : null;
         return response.Responses
             .Select(x => x.IsSuccess
                 ? FirebaseSendOutcome.Success(x.MessageId)
-                : FirebaseSendOutcome.Failed(FirebaseFailure.From(x.Exception, now)))
+                : FirebaseSendOutcome.Failed(refused is not null && HasNoCause(x.Exception) ? refused : FirebaseFailure.From(x.Exception, now)))
             .ToList();
+    }
+
+    /// <summary>
+    /// In a multicast the SDK replaces an exception that isn't Firebase's own with an "Unknown" one that has no cause,
+    /// only its text. A refused key ends there.
+    /// </summary>
+    private static bool HasNoCause(FirebaseMessagingException exception) => exception is
+    {
+        ErrorCode: ErrorCode.Unknown, MessagingErrorCode: null, HttpResponse: null, InnerException: null,
+    };
+
+    /// <summary>
+    /// Asks again with one validate-only message, which is never delivered: a single send throws the real exception.
+    /// Null when the credentials are not the problem.
+    /// </summary>
+    private static async Task<FirebaseFailure?> FindTokenErrorAsync(FirebaseMessaging messaging, CancellationToken cancellationToken)
+    {
+        // A cancelled multicast looks the same; the provider reports it as a cancellation.
+        if (cancellationToken.IsCancellationRequested)
+        {
+            return null;
+        }
+
+        try
+        {
+            await messaging.SendAsync(FirebaseStartCheck.CheckMessage(), dryRun: true, cancellationToken).ConfigureAwait(false);
+            return null;
+        }
+        catch (TokenResponseException exception)
+        {
+            return FirebaseFailure.From(exception);
+        }
+#pragma warning disable CA1031 // Only looking for a cause: any other error leaves the first answer as it was.
+        catch (Exception)
+#pragma warning restore CA1031
+        {
+            return null;
+        }
     }
 }

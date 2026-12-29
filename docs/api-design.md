@@ -671,6 +671,9 @@ public sealed class FirebasePushOptions
 
     /// <summary>Validate messages with FCM without delivering them. For tests and staging.</summary>
     public bool DryRun { get; set; }
+
+    /// <summary>Checks the key with a validate-only message at start-up, and stops the application when it fails (0.10.1, ADR 0020).</summary>
+    public bool CheckOnStart { get; set; }
 }
 ```
 
@@ -1329,6 +1332,11 @@ In `Hexta.PushCampaigns.Campaigns`, so a store of the application's own can use 
   passing reason are tried again before they are recorded as failed.
 - `DispatchReport.Deferred` and `PushCampaign.NotBefore` now also cover campaigns waiting for such a try, not only quiet
   hours. No store method and no column was added.
+
+### Campaigns that throw (0.10.1, ADR 0020)
+
+- `DispatchDueAsync` sends the other due campaigns first, then throws the campaign's exception, or an `AggregateException`
+  for several. Cancelling still stops the run at once.
 
 ## 12. Fixes from the first product integration (1 Dec 2026)
 

@@ -50,6 +50,64 @@ public sealed class DispatcherTests
     }
 
     [Fact]
+    public async Task A_campaign_that_throws_does_not_hold_up_the_others_and_is_tried_again()
+    {
+        var harness = new Harness();
+        await harness.AddAsync("u1");
+        await harness.AddAsync("c1", ShopA);
+        var broken = await harness.ScheduleNowAsync(Platform);
+        harness.Time.Advance(TimeSpan.FromSeconds(1));
+        var fine = await harness.ScheduleNowAsync(TenantA);
+        var cause = new InvalidOperationException("No credentials.");
+        harness.Push.Handler = token => token.StartsWith("u1", StringComparison.Ordinal) ? throw cause : null;
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => harness.Dispatcher.DispatchDueAsync(Ct));
+
+        Assert.Same(cause, error);
+        Assert.Equal(CampaignStatus.Sent, (await harness.Store.GetCampaignAsync(fine.Id, Ct))!.Status);
+        Assert.Equal(CampaignStatus.Sending, (await harness.Store.GetCampaignAsync(broken.Id, Ct))!.Status);
+        Assert.DoesNotContain(await harness.Store.GetResultsAsync(broken.Id, Ct), x => x.RecipientId == "u1");
+
+        // The setting is corrected: the campaign goes out once its lease ended, to the person it missed.
+        harness.Push.Handler = null;
+        harness.Time.Advance(TimeSpan.FromSeconds(harness.Options.Dispatcher.LeaseSeconds + 1));
+        Assert.Equal(broken.Id, Assert.Single((await harness.Dispatcher.DispatchDueAsync(Ct)).Sent).CampaignId);
+    }
+
+    [Fact]
+    public async Task Several_campaigns_that_throw_are_reported_together()
+    {
+        var harness = new Harness();
+        await harness.AddAsync("u1");
+        await harness.ScheduleNowAsync(Platform);
+        await harness.ScheduleNowAsync(Platform);
+        harness.Push.Handler = _ => throw new InvalidOperationException("No credentials.");
+
+        var error = await Assert.ThrowsAsync<AggregateException>(() => harness.Dispatcher.DispatchDueAsync(Ct));
+
+        Assert.Equal(2, error.InnerExceptions.Count);
+    }
+
+    [Fact]
+    public async Task Cancelling_the_run_stops_it_before_the_next_campaign()
+    {
+        var harness = new Harness();
+        await harness.AddAsync("u1");
+        await harness.ScheduleNowAsync(Platform);
+        await harness.ScheduleNowAsync(Platform);
+        using var stop = new CancellationTokenSource();
+        harness.Push.Handler = _ =>
+        {
+            stop.Cancel();
+            throw new OperationCanceledException(stop.Token);
+        };
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => harness.Dispatcher.DispatchDueAsync(stop.Token));
+
+        Assert.Single(harness.Push.Sent);
+    }
+
+    [Fact]
     public async Task Sent_campaign_is_marked_and_never_sent_twice()
     {
         var harness = new Harness();
