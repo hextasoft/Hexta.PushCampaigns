@@ -4,6 +4,7 @@ name: Release
 # Directory.Build.props and the npm package versions. nuget.org uses Trusted Publishing: the job swaps its GitHub
 # identity for a short-lived key, so no NuGet key is stored here. npm uses its own Trusted Publishing the same way, so no
 # npm token is stored either. The "release" environment asks the owner to approve each run before it publishes.
+# When every package is out, the version's CHANGELOG.md section becomes a GitHub Release.
 
 on:
   push:
@@ -31,6 +32,8 @@ jobs:
             [ "$tag" = "$v" ] || { echo "$f is $v, the tag is $tag"; exit 1; }
           done
           echo "version=$tag" >> "$GITHUB_OUTPUT"
+      - name: The changelog has notes for this version (they become the GitHub Release)
+        run: bash .github/scripts/release-notes.sh "${{ steps.version.outputs.version }}"
 
   nuget:
     name: Publish to nuget.org
@@ -117,3 +120,24 @@ jobs:
               npm publish "$dir" --access public --provenance
             fi
           done
+
+  github-release:
+    name: Create the GitHub Release
+    needs: [check, nuget, npm]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # creates the release; it publishes no package, so it needs no approval of its own
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create it from the changelog
+        # A release that is already there is kept, so a run can be run again.
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            echo "$GITHUB_REF_NAME already has a release, keeping it"
+            exit 0
+          fi
+          bash .github/scripts/release-notes.sh "$VERSION" > "$RUNNER_TEMP/notes.md"
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md"
