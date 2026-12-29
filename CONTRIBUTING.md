@@ -24,3 +24,11 @@ piece of work as the code, and say in the pull request which pages you changed.
 - [ ] Wiki pages updated (list them), or "no wiki change" with the reason.
 - [ ] README, `docs/` and `CHANGELOG.md` updated where they apply.
 - [ ] No product or customer names in code, samples or docs: use neutral examples such as "Example Shop".
+
+## Releasing (maintainers)
+
+1. In a pull request, set the new version in `Directory.Build.props` and the npm and Flutter packages, and give
+   `CHANGELOG.md` a section with exactly that version as its heading (`## 0.10.0`). The release stops without one.
+2. After the merge, push the tag `v0.10.0` on `main`, and approve the run in the `release` environment.
+3. When every package is on nuget.org and npm, the workflow creates the
+   [GitHub Release](https://github.com/hextasoft/Hexta.PushCampaigns/releases) from that changelog section.
