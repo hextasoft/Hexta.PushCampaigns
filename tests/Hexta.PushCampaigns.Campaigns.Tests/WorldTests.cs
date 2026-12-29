@@ -283,7 +283,7 @@ public sealed class WorldTests
     [Fact]
     public async Task Failures_are_recorded_with_their_category()
     {
-        var harness = new Harness();
+        var harness = new Harness(x => x.Dispatcher.RetryMinutes = 0);
         await harness.AddAsync("u1");
         await harness.AddAsync("u2");
         harness.Push.Handler = token => token.StartsWith("u1", StringComparison.Ordinal)

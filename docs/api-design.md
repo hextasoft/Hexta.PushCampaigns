@@ -1259,7 +1259,7 @@ Decision record: [ADR 0014](adr/0014-phase-7-storage-endpoints-and-campaign-rule
   `PushAudienceHint`; `CampaignValidationException.Kind` (`CampaignProblemKind`: Invalid, NotFound, Conflict,
   Forbidden).
 - Options: `Endpoints` (`OpenTokenKey` required, `OpenTokenDays`, `DevicePolicy`, `ReceiptsPerMinute`), `Dispatcher`
-  (`IntervalSeconds`, `LeaseSeconds`), `Personalisation` (`Token`, `Fact`, `Fallback`, `Fallbacks` per language),
+  (`IntervalSeconds`, `LeaseSeconds`, `RetryMinutes`), `Personalisation` (`Token`, `Fact`, `Fallback`, `Fallbacks` per language),
   `ConfirmAudienceAbove`, `LanguageOptions.Direction` and `GetDirection()`, `ImageOptions` (`EnforceAspectRatio`,
   `MinWidth`, `MaxWidth`, `MaxHeight`, `TargetWidth`, `TargetHeight`, `JpegQuality`, `MinJpegQuality`,
   `MaxUploadBytes`); `Retention.ResultsDays` default 90.
@@ -1322,6 +1322,13 @@ In `Hexta.PushCampaigns.Campaigns`, so a store of the application's own can use 
 - `PushImageStoreException`: `Reason` (`PushImageStoreErrorReason`: `Unknown`, `StorageNotFound`, `AccessDenied`,
   `Unavailable`), `Store` ("S3", "AzureBlob" or null), `ErrorCode` (the storage's own code), `InnerException` (the SDK's error).
 - The editor's routes answer 503 for `Unavailable` and 502 for the others, without the details.
+
+### Campaign retry (0.10.0, ADR 0019)
+
+- `DispatcherOptions.RetryMinutes` (0 to 1,440, default 60; 0 turns it off): how long people whose push failed for a
+  passing reason are tried again before they are recorded as failed.
+- `DispatchReport.Deferred` and `PushCampaign.NotBefore` now also cover campaigns waiting for such a try, not only quiet
+  hours. No store method and no column was added.
 
 ## 12. Fixes from the first product integration (1 Dec 2026)
 

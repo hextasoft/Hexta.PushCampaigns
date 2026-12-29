@@ -101,8 +101,16 @@ button.onclick = async () => {                           // browsers only ask af
 It asks for permission, registers the service worker, subscribes with the VAPID key (or reuses the subscription) and
 sends `PUT /devices` with `platform: 'browser'`, the browser's language and its time zone (both can be given).
 `unsubscribeFromWebPush` sends `DELETE /devices` and unsubscribes. The service worker (show the notification, report
-`/delivered` and `/opened` with the push's `openToken`) is the product's; the campaigns sample host's
-`wwwroot/sw.js` is a complete one.
+`/delivered` and `/opened` with the push's `openToken`, open the page) is the product's. Start from the campaigns sample
+host's `wwwroot/sw.js` and open `data.url`, the page the server worked out for the campaign's link:
+
+```js
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const data = event.notification.data || {};
+  event.waitUntil(Promise.all([report('opened', data), self.clients.openWindow(data.url || '/')]));
+});
+```
 
 ## Build and test
 

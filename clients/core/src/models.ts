@@ -114,7 +114,7 @@ export interface Campaign {
   scheduledAtUtc: string | null;
   festival: string | null;
   sentAtUtc?: string | null;
-  /** When some people were in their quiet hours: when it goes out to the next of them. */
+  /** When some people wait (quiet hours, or another try): when it continues. */
   notBeforeUtc?: string | null;
   createdAtUtc?: string | null;
   createdBy?: string | null;
@@ -235,7 +235,7 @@ export type SkipReason =
   | 'weeklyCap'
   | 'tenantCap';
 
-/** Where a campaign is: `waiting` means some people are in their quiet hours until `nextAtUtc`. */
+/** Where a campaign is: `waiting` means it goes on at `nextAtUtc` for people in their quiet hours or tried again. */
 export type ReportState = 'draft' | 'queued' | 'sending' | 'waiting' | 'done' | 'cancelled';
 
 /** `GET /campaigns/{id}/results`: the delivery report. */

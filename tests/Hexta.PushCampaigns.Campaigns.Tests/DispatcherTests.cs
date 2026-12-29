@@ -404,7 +404,7 @@ public sealed class DispatcherTests
     [Fact]
     public async Task Dead_tokens_are_removed_and_failures_recorded()
     {
-        var harness = new Harness();
+        var harness = new Harness(x => x.Dispatcher.RetryMinutes = 0);
         await harness.AddAsync("gone");
         await harness.AddAsync("flaky");
         await harness.AddAsync("two", devices: [PushDeviceKind.Android, PushDeviceKind.Ios]);

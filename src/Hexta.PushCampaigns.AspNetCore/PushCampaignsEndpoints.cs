@@ -448,7 +448,7 @@ public static class PushCampaignsEndpoints
             CampaignStatus.Cancelled => "cancelled",
             CampaignStatus.Sent => "done",
             CampaignStatus.Sending => "sending",
-            _ when done > 0 => "waiting",
+            _ when done > 0 || campaign.NotBefore is not null => "waiting",
             _ => "queued",
         };
         var inProgress = campaign.Status is CampaignStatus.Sending or CampaignStatus.Scheduled && campaign.Targeted is not null;

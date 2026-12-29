@@ -56,13 +56,13 @@ function useRefresh(resource: PushResource<unknown>, active: boolean, refreshMs:
 }
 
 export interface CampaignReportResource extends PushResource<CampaignResults> {
-  /** True while sending, or while people are held by quiet hours: the report refreshes itself. */
+  /** True while sending, or while people wait (quiet hours, another try): the report refreshes itself. */
   live: boolean;
 }
 
 /**
- * The delivery report (`GET /campaigns/{id}/results`). While the campaign is sending (or waiting for quiet hours to
- * end) it is fetched again every `refreshMs` (5 seconds), and stops when it is done or the component unmounts.
+ * The delivery report (`GET /campaigns/{id}/results`). While the campaign is sending (or waiting
+ * to continue) it is fetched again every `refreshMs` (5 seconds), and stops when it is done or the component unmounts.
  */
 export function useCampaignReport(
   id: string | null | undefined,

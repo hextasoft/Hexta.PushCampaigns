@@ -76,7 +76,7 @@ internal sealed partial class CampaignDispatcherService : BackgroundService
 
     private static partial class Log
     {
-        [LoggerMessage(201, LogLevel.Information, "Campaign dispatcher: {Sent} campaigns finished, {Deferred} waiting for quiet hours to end")]
+        [LoggerMessage(201, LogLevel.Information, "Campaign dispatcher: {Sent} campaigns finished, {Deferred} waiting to continue")]
         public static partial void Dispatched(ILogger logger, int sent, int deferred);
 
         [LoggerMessage(202, LogLevel.Information, "Campaign dispatcher: per-recipient results of {Count} old campaigns archived")]

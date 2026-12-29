@@ -99,8 +99,8 @@ internal static partial class CampaignLog
         "Campaign {CampaignId} sent: {Sent} sent, {Failed} failed, {Skipped} skipped, {Devices} devices")]
     public static partial void CampaignSent(ILogger logger, Guid campaignId, int sent, int failed, int skipped, int devices);
 
-    [LoggerMessage(102, LogLevel.Information, "{Count} due campaigns held by quiet hours until {NotBefore}")]
-    public static partial void CampaignsDeferred(ILogger logger, int count, DateTimeOffset notBefore);
+    [LoggerMessage(102, LogLevel.Information, "Campaign {CampaignId} continues at {NotBefore}: {Count} recipients are in their quiet hours")]
+    public static partial void CampaignDeferred(ILogger logger, Guid campaignId, int count, DateTimeOffset notBefore);
 
     [LoggerMessage(103, LogLevel.Warning, "Campaign {CampaignId} cancelled: {SenderKind} campaigns are turned off")]
     public static partial void SenderTurnedOff(ILogger logger, Guid campaignId, PushSenderKind senderKind);
@@ -115,4 +115,8 @@ internal static partial class CampaignLog
     [LoggerMessage(106, LogLevel.Information,
         "Campaign {CampaignId} stopped after a chunk: it was cancelled or another dispatcher took it")]
     public static partial void CampaignStopped(ILogger logger, Guid campaignId);
+
+    [LoggerMessage(107, LogLevel.Warning,
+        "Campaign {CampaignId}: {Count} recipients failed for a passing reason and are tried again at {NotBefore}")]
+    public static partial void RecipientsRetried(ILogger logger, Guid campaignId, int count, DateTimeOffset notBefore);
 }

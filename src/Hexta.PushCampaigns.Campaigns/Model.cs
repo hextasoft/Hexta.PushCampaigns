@@ -254,7 +254,7 @@ public sealed record PushCampaign
     /// <summary>When it should go out.</summary>
     public DateTimeOffset? ScheduledFor { get; init; }
 
-    /// <summary>Set when quiet hours held it back: it goes out at or after this time.</summary>
+    /// <summary>Set when some people wait (quiet hours, or another try after a passing failure): it continues at or after this time.</summary>
     public DateTimeOffset? NotBefore { get; init; }
 
     /// <summary>When it was created.</summary>
@@ -446,7 +446,7 @@ public sealed record AudienceEstimate(int People, int Devices, int SkippedOptedO
 
 /// <summary>What one dispatch run did.</summary>
 /// <param name="Sent">Campaigns that went out, with their summaries.</param>
-/// <param name="Deferred">Campaigns held back by quiet hours, with the time they will go.</param>
+/// <param name="Deferred">Campaigns that still have people to send to, with the time they continue: people in their quiet hours, or people whose push failed for a passing reason.</param>
 public sealed record DispatchReport(
     IReadOnlyList<(Guid CampaignId, CampaignSummary Summary)> Sent,
     IReadOnlyList<(Guid CampaignId, DateTimeOffset NotBefore)> Deferred);

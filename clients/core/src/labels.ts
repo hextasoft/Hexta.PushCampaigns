@@ -294,7 +294,7 @@ export const DEFAULT_PUSH_CAMPAIGN_LABELS = {
   failTimeout: 'Push service took too long',
   failNotSupported: 'Device type not set up on the server',
   failUnknown: 'Unknown error',
-  stateWaiting: 'Waiting for quiet hours to end: sending continues at {when}.',
+  stateWaiting: 'Some people are still waiting: sending continues at {when}.',
   stateQueued: 'Queued: it starts within a minute.',
   archivedNote: 'This report is older than the keep period, so only the totals are left.',
   targetedOf: 'Reached {sent} of {targeted} people.',

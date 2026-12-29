@@ -57,16 +57,17 @@ public sealed class ConfigurationTests
         {
             x.Dispatcher.IntervalSeconds = 1;
             x.Dispatcher.LeaseSeconds = 10;
+            x.Dispatcher.RetryMinutes = 1441;
             x.Links.Add(new LinkOptions { Key = "https://x", Label = "X", Path = "/x" });
         });
-        Assert.Equal(3, problems.Count);
+        Assert.Equal(4, problems.Count);
     }
 
     [Fact]
     public void Dispatcher_and_endpoint_defaults()
     {
         var options = new CampaignOptions();
-        Assert.Equal((60, 600), (options.Dispatcher.IntervalSeconds, options.Dispatcher.LeaseSeconds));
+        Assert.Equal((60, 600, 60), (options.Dispatcher.IntervalSeconds, options.Dispatcher.LeaseSeconds, options.Dispatcher.RetryMinutes));
         Assert.Equal(30, options.Endpoints.OpenTokenDays);
         Assert.Null(options.Endpoints.DevicePolicy);
         Assert.Equal(1024 * 1024, options.Image.MaxBytes);
