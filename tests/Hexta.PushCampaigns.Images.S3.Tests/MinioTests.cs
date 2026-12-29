@@ -15,7 +15,8 @@ public sealed class MinioTests
     public async Task A_picture_is_uploaded_and_downloaded_from_its_signed_address()
     {
         var ct = TestContext.Current.CancellationToken;
-        await using var minio = await TestContainers.StartAsync(new ContainerBuilder("minio/minio:RELEASE.2024-10-13T13-34-11Z")
+        // MinIO's own images are no longer on Docker Hub or Quay. Chainguard builds MinIO from source; only "latest" is free.
+        await using var minio = await TestContainers.StartAsync(new ContainerBuilder("cgr.dev/chainguard/minio:latest")
             .WithEnvironment("MINIO_ROOT_USER", "test-access-key")
             .WithEnvironment("MINIO_ROOT_PASSWORD", "test-secret-key")
             .WithCommand("server", "/data")
