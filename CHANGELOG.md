@@ -13,6 +13,12 @@ Changes to the .NET packages (`Hexta.PushCampaigns.*`). The Flutter package has 
   identity. `AddAzureBlobImageStore(configuration)`.
 - Both give phones a public address (`PublicBaseUrl`) or a signed one made fresh for every send, and check their settings
   at start-up. They replace the classes to copy in the docs, and use the same picture folder.
+- **`PushImageStoreException`**: one exception for picture storage failures, for S3, Azure and your own store. `Reason` says
+  whether the bucket or container is missing, access is refused or the storage is down, and the message names the setting
+  to correct. The editor's routes answer 502 or 503 with a plain message instead of 500, and campaigns can still be saved
+  and read while the storage fails.
+- **`CheckOnStart`** (S3 and Azure, off by default) stops the application at start-up when the bucket or container
+  doesn't exist, the keys are refused or the storage can't be reached.
 
 ### Security
 

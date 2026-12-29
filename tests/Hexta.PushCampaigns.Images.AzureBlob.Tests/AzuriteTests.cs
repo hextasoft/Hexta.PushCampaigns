@@ -8,6 +8,7 @@ using Azure.Storage;
 using Azure.Storage.Blobs;
 using DotNet.Testcontainers.Builders;
 using DotNet.Testcontainers.Configurations;
+using Hexta.PushCampaigns.Campaigns;
 using Hexta.PushCampaigns.Images.AzureBlob.Internal;
 using Hexta.PushCampaigns.Images.Tests;
 using Microsoft.Extensions.Options;
@@ -56,6 +57,27 @@ public sealed class AzuriteTests
 
             using var unsigned = await http.GetAsync(new Uri(url.GetLeftPart(UriPartial.Path)), ct);
             Assert.False(unsigned.IsSuccessStatusCode);
+            await store.CheckAsync(ct);
+        }
+
+        // What goes wrong in practice, with the storage's own answers.
+        var missing = new Uri(address.AbsoluteUri.Replace("/pictures", "/no-such-container", StringComparison.Ordinal));
+        await FailsAsync(new BlobContainerClient(missing, new StorageSharedKeyCredential(Account, Key), Client()), PushImageStoreErrorReason.StorageNotFound, "ContainerNotFound");
+        await FailsAsync(new BlobContainerClient(address, new StorageSharedKeyCredential(Account, Convert.ToBase64String(new byte[64])), Client()), PushImageStoreErrorReason.AccessDenied, null);
+        var quick = Client();
+        quick.Retry.MaxRetries = 1;
+        await FailsAsync(new BlobContainerClient(new Uri($"https://127.0.0.1:1/{Account}/pictures"), new StorageSharedKeyCredential(Account, Key), quick), PushImageStoreErrorReason.Unavailable, null);
+
+        async Task FailsAsync(BlobContainerClient container, PushImageStoreErrorReason reason, string? code)
+        {
+            using var failing = new AzureBlobImageStore(
+                Options.Create(new AzureBlobImageStoreOptions { ContainerClient = container }), new RecordingLogger<AzureBlobImageStore>(), TimeProvider.System);
+            foreach (var act in new Func<Task>[] { () => failing.SaveAsync(TestPictures.Upload(), ct), () => failing.CheckAsync(ct) })
+            {
+                var error = await Assert.ThrowsAsync<PushImageStoreException>(act);
+                Assert.Equal(reason, error.Reason);
+                Assert.True(code is null || code == error.ErrorCode, error.ToString());
+            }
         }
     }
 

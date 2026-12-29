@@ -629,7 +629,8 @@ public sealed record PushImageUpload(Stream Content, string ContentType, string 
 /// Where campaign pictures are kept (the application's object storage, for example Cloudflare R2 or Amazon S3).
 /// Campaigns keep the key, not an address; the address is asked for when a campaign goes out, so a signed address
 /// can be made fresh then (make it valid well beyond the sending window: days, not hours). Pictures must be served
-/// over https.
+/// over https. When the storage fails, throw <see cref="PushImageStoreException"/>: the editor's routes then answer
+/// 502 or 503 with a plain message instead of 500.
 /// </summary>
 public interface IPushImageStore
 {

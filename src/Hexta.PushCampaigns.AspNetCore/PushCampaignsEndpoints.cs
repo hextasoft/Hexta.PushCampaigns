@@ -10,6 +10,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace Microsoft.AspNetCore.Builder;
@@ -173,7 +174,15 @@ public static class PushCampaignsEndpoints
         {
             return PushHttp.From(error);
         }
+        catch (PushImageStoreException error)
+        {
+            ImageStoreLog.Failed(ImageLogger(context), error.Reason, error.Message, error);
+            return PushHttp.From(error);
+        }
     }
+
+    private static ILogger ImageLogger(HttpContext context) =>
+        Service<ILoggerFactory>(context).CreateLogger("Hexta.PushCampaigns.AspNetCore.Images");
 
     private static async Task<IResult> GetConfigAsync(HttpContext context)
     {
@@ -903,9 +912,17 @@ public static class PushCampaignsEndpoints
         var store = context.RequestServices.GetService<IPushImageStore>();
         if (store is not null)
         {
-            foreach (var key in campaign.Contents.SelectMany(x => new[] { x.ImageKey, x.DarkImageKey }).OfType<string>().Distinct(StringComparer.Ordinal))
+            try
             {
-                urls[key] = await store.GetUrlAsync(key, context.RequestAborted).ConfigureAwait(false);
+                foreach (var key in campaign.Contents.SelectMany(x => new[] { x.ImageKey, x.DarkImageKey }).OfType<string>().Distinct(StringComparer.Ordinal))
+                {
+                    urls[key] = await store.GetUrlAsync(key, context.RequestAborted).ConfigureAwait(false);
+                }
+            }
+            catch (PushImageStoreException error)
+            {
+                // The campaign itself is fine, and may just have been saved: show it without the picture's address.
+                ImageStoreLog.NoAddress(ImageLogger(context), campaign.Id, error.Reason, error.Message, error);
             }
         }
 

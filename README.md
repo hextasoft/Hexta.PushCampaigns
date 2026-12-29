@@ -404,6 +404,41 @@ public sealed class MyImageStore : IPushImageStore
 }
 ```
 
+#### When the storage fails
+
+| Problem | What you get |
+|---|---|
+| A setting is missing or wrong | The application doesn't start. `OptionsValidationException` names the setting, for example "PushCampaigns:Images:S3:Bucket is required." |
+| The bucket doesn't exist, access is refused, or the storage is down | `PushImageStoreException`, the same type for S3 and Azure. The message says what to correct and never shows your keys |
+
+The upload route handles it for you: the editor gets a plain message (503 when the storage can't be reached, 502
+otherwise) and your server log gets the details. In your own code:
+
+```csharp
+using Hexta.PushCampaigns.Campaigns;
+
+try
+{
+    var key = await store.SaveAsync(upload, cancellationToken); // store is the IPushImageStore
+}
+catch (PushImageStoreException error) when (error.Reason == PushImageStoreErrorReason.Unavailable)
+{
+    // The storage is down or busy: try again later.
+}
+catch (PushImageStoreException error)
+{
+    // Reason: StorageNotFound, AccessDenied or Unknown.
+    // Message: "The S3 bucket was not found. Create it, or correct PushCampaigns:Images:S3:Bucket."
+    // ErrorCode: "NoSuchBucket". InnerException: the AWS or Azure error.
+}
+```
+
+**Find mistakes at start-up:** set `"CheckOnStart": true` next to `Bucket` or `Container`. The application then stops at
+start-up if the bucket doesn't exist, the keys are refused or the storage can't be reached. It is off by default, so a
+short storage outage can't keep your application from starting.
+
+**Your own store** can throw `PushImageStoreException` too, and gets the same handling.
+
 **Good to know**
 
 - **One store at a time.** If you register several, the last one is used. Before you change stores, copy the pictures to

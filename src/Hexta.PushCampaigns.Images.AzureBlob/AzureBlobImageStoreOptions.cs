@@ -39,6 +39,13 @@ public sealed class AzureBlobImageStoreOptions
     public int SignedUrlDays { get; set; } = ImageStoreRules.MaxSignedUrlDays;
 
     /// <summary>
+    /// Asks the storage at start-up whether the container is there, and stops the application with a
+    /// <see cref="Hexta.PushCampaigns.Campaigns.PushImageStoreException"/> when it isn't, the credentials are refused or the
+    /// storage can't be reached. Default false, so a short outage of the storage can't keep the application from starting.
+    /// </summary>
+    public bool CheckOnStart { get; set; }
+
+    /// <summary>
     /// Your own container client, set in code, instead of <see cref="ConnectionString"/> and <see cref="Container"/>: for
     /// example one with a managed identity (<c>new BlobContainerClient(uri, new DefaultAzureCredential())</c>). For signed
     /// addresses the identity also needs the "Storage Blob Delegator" role on the storage account.

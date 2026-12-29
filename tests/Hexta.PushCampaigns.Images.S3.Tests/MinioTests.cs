@@ -2,6 +2,7 @@
 using System.Net;
 using Amazon.S3;
 using DotNet.Testcontainers.Builders;
+using Hexta.PushCampaigns.Campaigns;
 using Hexta.PushCampaigns.Images.S3.Internal;
 using Hexta.PushCampaigns.Images.Tests;
 using Microsoft.Extensions.Options;
@@ -49,6 +50,33 @@ public sealed class MinioTests
 
         using var unsigned = await http.GetAsync(new Uri(reachable.GetLeftPart(UriPartial.Path)), ct);
         Assert.Equal(HttpStatusCode.Forbidden, unsigned.StatusCode);
+
+        // What goes wrong in practice, with the storage's own answers.
+        await store.CheckAsync(ct);
+        await FailsAsync(x => x.Bucket = "no-such-bucket", PushImageStoreErrorReason.StorageNotFound, "NoSuchBucket");
+        await FailsAsync(x => x.SecretKey = "wrong-secret-key", PushImageStoreErrorReason.AccessDenied, "SignatureDoesNotMatch");
+        await FailsAsync(x => x.AccessKey = "wrong-access-key", PushImageStoreErrorReason.AccessDenied, "InvalidAccessKeyId");
+        await FailsAsync(x => x.ServiceUrl = new Uri("http://127.0.0.1:1"), PushImageStoreErrorReason.Unavailable, null);
+
+        async Task FailsAsync(Action<S3ImageStoreOptions> change, PushImageStoreErrorReason reason, string? code)
+        {
+            var wrong = new S3ImageStoreOptions
+            {
+                Bucket = options.Bucket,
+                ServiceUrl = options.ServiceUrl,
+                ForcePathStyle = true,
+                AccessKey = options.AccessKey,
+                SecretKey = options.SecretKey,
+            };
+            change(wrong);
+            using var failing = new S3ImageStore(Options.Create(wrong), new RecordingLogger<S3ImageStore>(), TimeProvider.System);
+            foreach (var act in new Func<Task>[] { () => failing.SaveAsync(TestPictures.Upload(), ct), () => failing.CheckAsync(ct) })
+            {
+                var error = await Assert.ThrowsAsync<PushImageStoreException>(act);
+                Assert.Equal((reason, code), (error.Reason, error.ErrorCode));
+                Assert.DoesNotContain("-key", error.ToString(), StringComparison.Ordinal);
+            }
+        }
     }
 }
 #endif

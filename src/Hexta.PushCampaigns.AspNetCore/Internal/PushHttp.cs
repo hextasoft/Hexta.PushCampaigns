@@ -68,6 +68,11 @@ internal static class PushHttp
         _ => Invalid([.. error.Problems]),
     };
 
+    /// <summary>The picture storage failed: what the person in the editor can do. What to correct is in the server's log.</summary>
+    public static IResult From(PushImageStoreException error) => error.Reason == PushImageStoreErrorReason.Unavailable
+        ? Problem(StatusCodes.Status503ServiceUnavailable, "The picture storage can't be reached right now. Try again in a few minutes.")
+        : Problem(StatusCodes.Status502BadGateway, "The picture storage is not working. Please contact your administrator.");
+
     public static IResult NotFound() => Problem(StatusCodes.Status404NotFound, "No such campaign.");
 }
 
