@@ -82,7 +82,7 @@ builder.Services.AddPushCampaigns()
     .AddCampaigns(builder.Configuration.GetSection("PushCampaigns:Campaigns"))
     .AddAudienceSource<MyAudience>()                 // who your users are and what you know about them
     .AddEntityFrameworkStore<MyDbContext>()          // modelBuilder.ApplyPushCampaigns() + a migration in your project
-    .AddCampaignEndpoints<MyCallerResolver>()
+    .AddCampaignEndpoints<MyCallerResolver>()        // who is calling: see "The three classes you write"
     .AddCampaignDispatcherService();
     // Optional, in the same chain:
     // .AddWebPush(builder.Configuration.GetSection("PushCampaigns:WebPush"))   // browsers, without Firebase
@@ -96,6 +96,107 @@ app.MapPushCampaigns("/api/push");
 logs, so the Angular or React pages and the apps can be tried without keys: `cd samples/Hexta.PushCampaigns.Sample.Campaigns`,
 `dotnet run`, then http://localhost:5180. See its README.
 
+### The three classes you write
+
+The package doesn't know your users, so `MyCallerResolver`, `MyAudience` and `MyDbContext` above are yours.
+
+#### `MyCallerResolver`: who is calling?
+
+`AddCampaignEndpoints<MyCallerResolver>()` registers what `MapPushCampaigns` needs. Your own sign-in runs first; the
+resolver then tells the package who the signed-in person is. It has two methods:
+
+| Method | The question | Return | `null` means |
+|---|---|---|---|
+| `GetSenderAsync` | May this person send campaigns? | `PushSender.Platform(userId)` for your own admins, or `PushSender.Tenant(tenantId, userId)` for a business sending to its customers | No: the editor's routes answer 403 |
+| `GetAudienceMemberAsync` | Who is this person when receiving pushes? | `new PushAudienceMember(AudienceScope.Users, userId)`, or `AudienceScope.CustomersOf(tenantId)` for one business's customers | They can't receive: the device routes answer 403 |
+
+```csharp
+using System.Security.Claims;
+using Hexta.PushCampaigns.AspNetCore;
+using Hexta.PushCampaigns.Campaigns;
+
+public sealed class MyCallerResolver : IPushCallerResolver
+{
+    // The campaign editor: only admins may send.
+    public ValueTask<PushSender?> GetSenderAsync(HttpContext context, PushSenderKind? requested, CancellationToken cancellationToken)
+    {
+        var userId = context.User.FindFirstValue(ClaimTypes.NameIdentifier);
+        PushSender? sender = userId is not null && context.User.IsInRole("admin") ? PushSender.Platform(userId) : null;
+        return ValueTask.FromResult(sender);
+    }
+
+    // Apps and browsers: the signed-in user registers their own devices.
+    public ValueTask<PushAudienceMember?> GetAudienceMemberAsync(HttpContext context, CancellationToken cancellationToken)
+    {
+        var userId = context.User.FindFirstValue(ClaimTypes.NameIdentifier);
+        return ValueTask.FromResult(userId is null ? null : new PushAudienceMember(AudienceScope.Users, userId));
+    }
+}
+```
+
+A sender must also meet an authorization policy, `PlatformAdmin` by default (`TenantAdmin` for a tenant). Add it, and
+sign-in, before mapping the routes:
+
+```csharp
+builder.Services.AddAuthorization(x => x.AddPolicy("PlatformAdmin", p => p.RequireRole("admin")));
+
+app.UseAuthentication();
+app.UseAuthorization();
+app.MapPushCampaigns("/api/push");
+```
+
+- **Take ids from the signed-in user** (claims or your database), never from the request's body, query or headers.
+  Otherwise one person could act as another.
+- It is created per request, so it can use your DbContext.
+- **Businesses that send to their own customers:** see the example with both kinds of sender in the
+  [wiki](https://github.com/hextasoft/Hexta.PushCampaigns/wiki/HTTP-API#who-is-calling-the-caller-resolver).
+
+#### `MyAudience`: who can receive campaigns?
+
+It returns your users with their language, time zone and the facts campaigns can filter on. `RecipientId` must be the same
+id the resolver returns.
+
+```csharp
+using System.Runtime.CompilerServices;
+using Hexta.PushCampaigns.Campaigns;
+
+public sealed class MyAudience : IPushAudienceSource
+{
+    public async IAsyncEnumerable<PushRecipient> GetRecipientsAsync(PushSender sender, [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        await Task.Yield(); // read your users from your database here
+        yield return new PushRecipient(
+            "u-1001",                                                    // your user id
+            null,                                                        // tenant id (null: your own users)
+            "en",                                                        // language
+            new Dictionary<string, string?> { ["firstName"] = "Asha" },  // facts
+            "Asia/Kolkata");                                             // time zone
+    }
+
+    public Task<IReadOnlyList<PushOption>> GetOptionsAsync(string dimensionKey, PushSender sender, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<PushOption>>([]);
+}
+```
+
+#### `MyDbContext`: where campaigns are stored
+
+Your own DbContext with one extra line. Then add a migration: `dotnet ef migrations add AddPushCampaigns`.
+
+```csharp
+using Hexta.PushCampaigns.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore;
+
+public sealed class MyDbContext(DbContextOptions<MyDbContext> options) : DbContext(options)
+{
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        base.OnModelCreating(modelBuilder);
+        modelBuilder.ApplyPushCampaigns();
+    }
+}
+```
+
+The whole set-up step by step: [Getting Started](https://github.com/hextasoft/Hexta.PushCampaigns/wiki/Getting-Started).
 ### The open-token key
 
 Every campaign push carries a signed token so the app can report "opened" before sign-in finishes. Set
