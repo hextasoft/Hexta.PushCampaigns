@@ -3,7 +3,7 @@
 Changes to the .NET packages (`Hexta.PushCampaigns.*`). The Flutter package has its own
 [CHANGELOG](clients/flutter/hexta_push/CHANGELOG.md); the npm packages list theirs in their READMEs.
 
-## Unreleased (0.10.0)
+## 0.10.0
 
 ### Added
 
@@ -20,6 +20,9 @@ Changes to the .NET packages (`Hexta.PushCampaigns.*`). The Flutter package has 
   someone who can edit campaigns could get a link to another private file in the same bucket or container. Use the new
   packages, which sign only pictures in their own folder, or add that check to your class. A bucket used only for
   pictures is not affected.
+
+Docs: the README has an example for every storage. The npm and Flutter packages move to 0.10.0 with the .NET ones and have
+no changes of their own.
 
 ## 0.9.3
 ### Added

@@ -16,8 +16,8 @@ pictures are stored (a server folder, S3, MinIO, Cloudflare R2 or Azure Blob).
 | `Hexta.PushCampaigns.EntityFrameworkCore` | Keeps campaigns, devices, preferences and results in your own database through your own DbContext |
 | `Hexta.PushCampaigns.AspNetCore` | Minimal-API endpoints for the campaign editor, apps and browsers ([HTTP API](https://github.com/hextasoft/Hexta.PushCampaigns/blob/main/docs/http-api.md)), and a background sender |
 | `Hexta.PushCampaigns.Images.SkiaSharp` | Optional: resizes uploaded campaign pictures to 1024 × 512 JPEG |
-| `Hexta.PushCampaigns.Images.S3` | Optional, from 0.10.0: keeps uploaded campaign pictures in Amazon S3, MinIO or Cloudflare R2 |
-| `Hexta.PushCampaigns.Images.AzureBlob` | Optional, from 0.10.0: keeps uploaded campaign pictures in Azure Blob Storage |
+| `Hexta.PushCampaigns.Images.S3` | Optional: keeps uploaded campaign pictures in Amazon S3, MinIO or Cloudflare R2 |
+| `Hexta.PushCampaigns.Images.AzureBlob` | Optional: keeps uploaded campaign pictures in Azure Blob Storage |
 | `Hexta.PushCampaigns.WebPush` | The Web Push provider for browsers (VAPID, RFC 8030/8291/8292), built on the .NET base class library with no third-party dependency |
 | `hexta_push` (Flutter, git) | The phone side: channels, light and dark big pictures, tap to link, "delivered" and "opened" reports, registration ([clients/flutter/hexta_push](https://github.com/hextasoft/Hexta.PushCampaigns/blob/main/clients/flutter/hexta_push/README.md)) |
 | `@hexta/push-campaigns-core` (npm) | Framework-free TypeScript for web clients: the HTTP shapes, a fetch client, the editor and report rules, picture planning and cropping, labels, and a browser Web Push subscribe helper ([clients/core](https://github.com/hextasoft/Hexta.PushCampaigns/blob/main/clients/core/README.md)) |
@@ -86,7 +86,7 @@ builder.Services.AddPushCampaigns()
     .AddCampaignDispatcherService();
     // Optional, in the same chain:
     // .AddWebPush(builder.Configuration.GetSection("PushCampaigns:WebPush"))   // browsers, without Firebase
-    // .AddImageStore<MyImageStore>()                                           // picture uploads, see "Pictures"
+    // .AddS3ImageStore(builder.Configuration.GetSection("PushCampaigns:Images:S3")) // picture uploads; every storage: see "Pictures"
     // .AddSkiaSharpImageProcessor()                                            // resizes uploaded pictures
 
 app.MapPushCampaigns("/api/push");
@@ -141,11 +141,20 @@ There are two ways to give a campaign a picture:
 | Anything else (Google Cloud Storage, a database, …) | `.AddImageStore<MyImageStore>()` | You write it | The `https` address your `GetUrlAsync` returns |
 | Memory | `.AddInMemoryImageStore(baseUrl)` | Yes | They can't: for tests only, and lost on restart |
 
-A folder on your server:
+**Examples**
+
+Add one of these to the `AddPushCampaigns()` chain above. The bucket or container must exist already. Keep keys and
+connection strings in a secret store or environment variables, for example `PushCampaigns__Images__S3__SecretKey`.
+
+#### Local disk
 
 ```csharp
+using Hexta.PushCampaigns;
+using Microsoft.Extensions.FileProviders;
+
+Directory.CreateDirectory("/var/app/push-pictures");
 builder.Services.AddPushCampaigns()
-    // ... the lines above ...
+    // ...
     .AddLocalFolderImageStore("/var/app/push-pictures", new Uri("https://example.com/push-pictures/"));
 
 app.UseStaticFiles(new StaticFileOptions // the package saves the files; your application serves them
@@ -155,17 +164,135 @@ app.UseStaticFiles(new StaticFileOptions // the package saves the files; your ap
 });
 ```
 
-Amazon S3, MinIO or Cloudflare R2 (Azure is the same with `AddAzureBlobImageStore`):
+#### AWS S3, MinIO and Cloudflare R2
+
+The same package and the same line for all three; only the settings differ.
+
+```bash
+dotnet add package Hexta.PushCampaigns.Images.S3
+```
 
 ```csharp
 builder.Services.AddPushCampaigns()
-    // ... the lines above ...
-    .AddS3ImageStore(builder.Configuration.GetSection("PushCampaigns:Images:S3")); // Bucket, Region or ServiceUrl, keys
+    // ...
+    .AddS3ImageStore(builder.Configuration.GetSection("PushCampaigns:Images:S3"));
 ```
 
-Your own store is a class with two methods:
+**AWS S3**, private bucket. Phones get a signed address, new for every send:
+
+```json
+{
+  "PushCampaigns": {
+    "Images": {
+      "S3": {
+        "Bucket": "my-bucket",
+        "Region": "ap-south-1",
+        "AccessKey": "<access key>",
+        "SecretKey": "<secret key>"
+      }
+    }
+  }
+}
+```
+
+**AWS S3 with CloudFront** or another public address, using the server's IAM role instead of keys:
+
+```json
+{
+  "PushCampaigns": {
+    "Images": {
+      "S3": {
+        "Bucket": "my-bucket",
+        "Region": "ap-south-1",
+        "PublicBaseUrl": "https://cdn.example.com/"
+      }
+    }
+  }
+}
+```
+
+**MinIO:**
+
+```json
+{
+  "PushCampaigns": {
+    "Images": {
+      "S3": {
+        "Bucket": "my-bucket",
+        "ServiceUrl": "https://minio.example.com",
+        "ForcePathStyle": true,
+        "AccessKey": "<access key>",
+        "SecretKey": "<secret key>"
+      }
+    }
+  }
+}
+```
+
+**Cloudflare R2** with a custom domain. Leave `PublicBaseUrl` out for a private bucket with signed addresses:
+
+```json
+{
+  "PushCampaigns": {
+    "Images": {
+      "S3": {
+        "Bucket": "my-bucket",
+        "ServiceUrl": "https://<account id>.r2.cloudflarestorage.com",
+        "AccessKey": "<access key>",
+        "SecretKey": "<secret key>",
+        "PublicBaseUrl": "https://pictures.example.com/"
+      }
+    }
+  }
+}
+```
+
+A custom domain makes the whole R2 bucket public, so use a bucket that holds only pictures.
+
+#### Azure Blob Storage
+
+```bash
+dotnet add package Hexta.PushCampaigns.Images.AzureBlob
+```
 
 ```csharp
+builder.Services.AddPushCampaigns()
+    // ...
+    .AddAzureBlobImageStore(builder.Configuration.GetSection("PushCampaigns:Images:AzureBlob"));
+```
+
+```json
+{
+  "PushCampaigns": {
+    "Images": {
+      "AzureBlob": {
+        "ConnectionString": "<connection string>",
+        "Container": "pictures"
+      }
+    }
+  }
+}
+```
+
+With a **managed identity** instead of a connection string (add the `Azure.Identity` package):
+
+```csharp
+using Azure.Identity;
+using Azure.Storage.Blobs;
+
+builder.Services.AddPushCampaigns()
+    // ...
+    .AddAzureBlobImageStore(x => x.ContainerClient = new BlobContainerClient(
+        new Uri("https://example.blob.core.windows.net/pictures"), new DefaultAzureCredential()));
+```
+
+#### Any other storage
+
+Write a class with two methods and register it with `.AddImageStore<MyImageStore>()` (`using Hexta.PushCampaigns;`):
+
+```csharp
+using Hexta.PushCampaigns.Campaigns;
+
 public sealed class MyImageStore : IPushImageStore
 {
     // Keep upload.Content with upload.ContentType, and return a new unique key.
@@ -175,6 +302,8 @@ public sealed class MyImageStore : IPushImageStore
     public Task<Uri> GetUrlAsync(string key, CancellationToken cancellationToken) => ...;
 }
 ```
+
+**Good to know**
 
 - **One store at a time.** If you register several, the last one is used. Before you change stores, copy the pictures to
   the new one under the same keys, or campaigns that still use them lose their pictures.

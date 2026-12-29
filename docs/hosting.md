@@ -23,7 +23,7 @@ any storage or CDN. The store below is for uploads from the editor.
 
 | Your storage | What to do |
 |---|---|
-| A folder on your server | `.AddLocalFolderImageStore("/var/app/push-pictures", new Uri("https://example.com/push-pictures/"))` and serve that folder at that address (`app.UseStaticFiles`, nginx, …). Several servers: use a shared disk |
+| A folder on your server | [`.AddLocalFolderImageStore(…)`](../README.md#local-disk) and serve that folder at that address (`app.UseStaticFiles`, nginx, …). Several servers: use a shared disk |
 | Amazon S3, MinIO, Cloudflare R2, or any S3-compatible storage | Add the package `Hexta.PushCampaigns.Images.S3` and call `.AddS3ImageStore(…)`: [how](#example-s3-minio-r2) |
 | Azure Blob Storage | Add the package `Hexta.PushCampaigns.Images.AzureBlob` and call `.AddAzureBlobImageStore(…)`: [how](#example-azure-blob-storage) |
 | Anything else (Google Cloud Storage, a database, …) | Implement `IPushImageStore`: two methods, `SaveAsync` (keep the picture, return a key) and `GetUrlAsync` (key → https address) |
