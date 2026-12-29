@@ -6,6 +6,8 @@
     <Project Path="src/Hexta.PushCampaigns.EntityFrameworkCore/Hexta.PushCampaigns.EntityFrameworkCore.csproj" />
     <Project Path="src/Hexta.PushCampaigns.AspNetCore/Hexta.PushCampaigns.AspNetCore.csproj" />
     <Project Path="src/Hexta.PushCampaigns.Images.SkiaSharp/Hexta.PushCampaigns.Images.SkiaSharp.csproj" />
+    <Project Path="src/Hexta.PushCampaigns.Images.S3/Hexta.PushCampaigns.Images.S3.csproj" />
+    <Project Path="src/Hexta.PushCampaigns.Images.AzureBlob/Hexta.PushCampaigns.Images.AzureBlob.csproj" />
     <Project Path="src/Hexta.PushCampaigns.WebPush/Hexta.PushCampaigns.WebPush.csproj" />
   </Folder>
   <Folder Name="/tests/">
@@ -14,6 +16,8 @@
     <Project Path="tests/Hexta.PushCampaigns.Firebase.Tests/Hexta.PushCampaigns.Firebase.Tests.csproj" />
     <Project Path="tests/Hexta.PushCampaigns.Campaigns.Tests/Hexta.PushCampaigns.Campaigns.Tests.csproj" />
     <Project Path="tests/Hexta.PushCampaigns.AspNetCore.Tests/Hexta.PushCampaigns.AspNetCore.Tests.csproj" />
+    <Project Path="tests/Hexta.PushCampaigns.Images.S3.Tests/Hexta.PushCampaigns.Images.S3.Tests.csproj" />
+    <Project Path="tests/Hexta.PushCampaigns.Images.AzureBlob.Tests/Hexta.PushCampaigns.Images.AzureBlob.Tests.csproj" />
     <Project Path="tests/Hexta.PushCampaigns.WebPush.Tests/Hexta.PushCampaigns.WebPush.Tests.csproj" />
   </Folder>
   <Folder Name="/samples/">

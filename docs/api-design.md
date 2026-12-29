@@ -1305,6 +1305,15 @@ devices: unique token hash per scope). The application adds a migration in its o
 
 `builder.AddSkiaSharpImageProcessor()` registers `SkiaSharpPushImageProcessor`.
 
+### `Hexta.PushCampaigns.Images.S3` and `Hexta.PushCampaigns.Images.AzureBlob` (0.10.0, ADR 0017)
+
+- `builder.AddS3ImageStore(IConfiguration)` and `(Action<S3ImageStoreOptions>)`. `S3ImageStoreOptions`: `Bucket`,
+  `Region`, `ServiceUrl`, `ForcePathStyle`, `AccessKey`, `SecretKey`, `PublicBaseUrl`, `KeyPrefix`, `SignedUrlDays`, `Client`.
+- `builder.AddAzureBlobImageStore(IConfiguration)` and `(Action<AzureBlobImageStoreOptions>)`.
+  `AzureBlobImageStoreOptions`: `ConnectionString`, `Container`, `PublicBaseUrl`, `KeyPrefix`, `SignedUrlDays`,
+  `ContainerClient`.
+- Both replace an earlier `IPushImageStore` and check their options at start-up. The store classes are internal.
+
 ## 12. Fixes from the first product integration (1 Dec 2026)
 
 Found while wiring the packages into the first product. Each closes a gap the product had to work around.

@@ -16,6 +16,8 @@ pictures are stored (a server folder, S3, MinIO, Cloudflare R2 or Azure Blob).
 | `Hexta.PushCampaigns.EntityFrameworkCore` | Keeps campaigns, devices, preferences and results in your own database through your own DbContext |
 | `Hexta.PushCampaigns.AspNetCore` | Minimal-API endpoints for the campaign editor, apps and browsers ([HTTP API](https://github.com/hextasoft/Hexta.PushCampaigns/blob/main/docs/http-api.md)), and a background sender |
 | `Hexta.PushCampaigns.Images.SkiaSharp` | Optional: resizes uploaded campaign pictures to 1024 × 512 JPEG |
+| `Hexta.PushCampaigns.Images.S3` | Optional, from 0.10.0: keeps uploaded campaign pictures in Amazon S3, MinIO or Cloudflare R2 |
+| `Hexta.PushCampaigns.Images.AzureBlob` | Optional, from 0.10.0: keeps uploaded campaign pictures in Azure Blob Storage |
 | `Hexta.PushCampaigns.WebPush` | The Web Push provider for browsers (VAPID, RFC 8030/8291/8292), built on the .NET base class library with no third-party dependency |
 | `hexta_push` (Flutter, git) | The phone side: channels, light and dark big pictures, tap to link, "delivered" and "opened" reports, registration ([clients/flutter/hexta_push](https://github.com/hextasoft/Hexta.PushCampaigns/blob/main/clients/flutter/hexta_push/README.md)) |
 | `@hexta/push-campaigns-core` (npm) | Framework-free TypeScript for web clients: the HTTP shapes, a fetch client, the editor and report rules, picture planning and cropping, labels, and a browser Web Push subscribe helper ([clients/core](https://github.com/hextasoft/Hexta.PushCampaigns/blob/main/clients/core/README.md)) |
@@ -134,8 +136,8 @@ There are two ways to give a campaign a picture:
 | Where pictures are kept | Register | Included? | How phones reach the picture |
 |---|---|---|---|
 | A folder on your server | `.AddLocalFolderImageStore(folder, publicBaseUrl)` | Yes | Your application or web server serves the folder at `publicBaseUrl`. Several servers need a shared disk |
-| Amazon S3, MinIO, Cloudflare R2 | `.AddImageStore<S3PushImageStore>()` | [Example to copy](https://github.com/hextasoft/Hexta.PushCampaigns/blob/main/docs/hosting.md#example-s3-minio-r2) | A public folder or CDN, or a signed address (7 days) |
-| Azure Blob Storage | `.AddImageStore<AzureBlobPushImageStore>()` | [Example to copy](https://github.com/hextasoft/Hexta.PushCampaigns/blob/main/docs/hosting.md#example-azure-blob-storage) | A public container or CDN, or a signed address (SAS, 7 days) |
+| Amazon S3, MinIO, Cloudflare R2 | `.AddS3ImageStore(…)` | Yes, in `Hexta.PushCampaigns.Images.S3`: [settings](https://github.com/hextasoft/Hexta.PushCampaigns/blob/main/docs/hosting.md#example-s3-minio-r2) | A public folder or CDN, or a signed address (up to 7 days) |
+| Azure Blob Storage | `.AddAzureBlobImageStore(…)` | Yes, in `Hexta.PushCampaigns.Images.AzureBlob`: [settings](https://github.com/hextasoft/Hexta.PushCampaigns/blob/main/docs/hosting.md#example-azure-blob-storage) | A public container or CDN, or a signed address (SAS, up to 7 days) |
 | Anything else (Google Cloud Storage, a database, …) | `.AddImageStore<MyImageStore>()` | You write it | The `https` address your `GetUrlAsync` returns |
 | Memory | `.AddInMemoryImageStore(baseUrl)` | Yes | They can't: for tests only, and lost on restart |
 
@@ -151,6 +153,14 @@ app.UseStaticFiles(new StaticFileOptions // the package saves the files; your ap
     FileProvider = new PhysicalFileProvider("/var/app/push-pictures"),
     RequestPath = "/push-pictures",
 });
+```
+
+Amazon S3, MinIO or Cloudflare R2 (Azure is the same with `AddAzureBlobImageStore`):
+
+```csharp
+builder.Services.AddPushCampaigns()
+    // ... the lines above ...
+    .AddS3ImageStore(builder.Configuration.GetSection("PushCampaigns:Images:S3")); // Bucket, Region or ServiceUrl, keys
 ```
 
 Your own store is a class with two methods:
@@ -170,6 +180,7 @@ public sealed class MyImageStore : IPushImageStore
   the new one under the same keys, or campaigns that still use them lose their pictures.
 - **Without a store**, `POST /images` answers 501 and web addresses still work.
 - **Pictures are never deleted** by the package.
+- **Your own store must sign only its own keys**, because keys come back from the campaign editor.
 
 Bucket access, firewalls and signed addresses: [Going to production](https://github.com/hextasoft/Hexta.PushCampaigns/blob/main/docs/hosting.md#pictures-pick-your-storage).
 
