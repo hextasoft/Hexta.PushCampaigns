@@ -24,6 +24,8 @@ Changes to the .NET packages (`Hexta.PushCampaigns.*`). The Flutter package has 
   it, and stops the application when the key is refused, may not send, or Firebase can't be reached. It can't tell whether
   your devices belong to the key's project.
 
+The npm and Flutter packages move to 0.10.1 with the .NET ones, without changes.
+
 ## 0.10.0
 
 ### Added

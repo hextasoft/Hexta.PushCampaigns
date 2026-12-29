@@ -21,7 +21,7 @@ dependencies:
   hexta_push:
     git:
       url: https://github.com/hextasoft/Hexta.PushCampaigns.git
-      ref: v0.10.0
+      ref: v0.10.1
       path: clients/flutter/hexta_push
 ```
 
