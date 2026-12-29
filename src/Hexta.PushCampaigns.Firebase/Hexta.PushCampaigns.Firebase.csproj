@@ -13,6 +13,7 @@
 
   <ItemGroup>
     <PackageReference Include="FirebaseAdmin" />
+    <PackageReference Include="Microsoft.Extensions.Hosting.Abstractions" />
   </ItemGroup>
 
   <ItemGroup>

@@ -67,19 +67,42 @@ internal sealed class FirebaseOptionsValidator(IEnumerable<ExternalFirebaseApp> 
                 $"{Prefix}CredentialJson is not a valid service-account key (expected the key's JSON, or base64 of it).");
         }
 
-        if (sources[0] == "CredentialFile" && !File.Exists(options.CredentialFile))
+        if (sources[0] == "CredentialFile" && KeyFileProblem(options.CredentialFile!) is { } problem)
         {
-            return ValidateOptionsResult.Fail($"The file named in {Prefix}CredentialFile does not exist.");
+            return ValidateOptionsResult.Fail($"The file named in {Prefix}CredentialFile {problem}");
         }
 
         return ValidateOptionsResult.Success;
     }
 
-    private static bool IsServiceAccountKey(string value)
+    private static string? KeyFileProblem(string path)
+    {
+        if (!File.Exists(path))
+        {
+            return "does not exist.";
+        }
+
+        string json;
+        try
+        {
+            json = File.ReadAllText(path);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return "can't be read. Check that the application's user may read it.";
+        }
+
+        // The app's google-services.json is the usual mix-up: it is valid JSON, but not a key.
+        return IsServiceAccountKey(json, mayBeBase64: false)
+            ? null
+            : "is not a valid service-account key. Use the key from the Firebase console (Project settings, Service accounts), not the app's google-services.json.";
+    }
+
+    private static bool IsServiceAccountKey(string value, bool mayBeBase64 = true)
     {
         try
         {
-            CredentialFactory.FromJson<ServiceAccountCredential>(FirebaseCredentials.DecodeJson(value));
+            CredentialFactory.FromJson<ServiceAccountCredential>(mayBeBase64 ? FirebaseCredentials.DecodeJson(value) : value);
             return true;
         }
 #pragma warning disable CA1031 // Any parse failure means "not a valid key"; the exception text may contain key material, so it is dropped.

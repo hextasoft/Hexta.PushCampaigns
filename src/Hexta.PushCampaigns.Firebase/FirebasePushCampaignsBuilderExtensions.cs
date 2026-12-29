@@ -4,6 +4,7 @@ using Hexta.PushCampaigns.Firebase;
 using Hexta.PushCampaigns.Firebase.Internal;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 
 namespace Microsoft.Extensions.DependencyInjection;
@@ -72,6 +73,7 @@ public static class FirebasePushCampaignsBuilderExtensions
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddSingleton<FirebaseClientHolder>();
         services.TryAddSingleton<IFirebaseMessagingClient, FirebaseMessagingClient>();
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, FirebaseStartCheck>());
         return builder
             .AddProvider<FirebasePushProvider>()
             .AddProviderValidator<FirebasePushProvider, FirebaseLimitsValidator>();

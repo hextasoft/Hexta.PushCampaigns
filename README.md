@@ -265,8 +265,21 @@ for a long time, so keep a default screen for keys they don't know.
 - **After that hour** they are recorded as failed, with the reason. Change the time with
   `PushCampaigns:Campaigns:Dispatcher:RetryMinutes` (default 60, at most 1,440; 0 records the failure at once).
 - **Timeouts are not tried again**, because the push may have arrived.
-- **Lasting problems** (wrong keys, a refused message) are recorded as failed at once. A device that is no longer
+- **Lasting problems** (a refused key or message) are recorded as failed at once. A device that is no longer
   registered stops getting campaigns until it registers again.
+
+**When the Firebase settings are wrong**
+
+| Mistake | What happens |
+|---|---|
+| No key, a missing or damaged key file, or the app's `google-services.json` instead of the key | The application stops at start-up, and the message names the setting |
+| The key was deleted or disabled, or the server's clock is wrong | `AuthenticationFailed`; the devices are kept |
+| The key may not send | `AuthorizationFailed`; the devices are kept |
+| The key of another Firebase project | `AuthenticationFailed` (code `SenderIdMismatch`) and one warning in the log. The devices are kept as long as this key hasn't reached any device since start-up |
+
+To find a refused key before the first campaign, set `"CheckOnStart": true` in `PushCampaigns:Firebase`. The application then
+asks Firebase at start-up to check a message, without delivering it, and stops if Firebase refuses it or can't be reached.
+It can't tell whether your devices belong to the key's project, so send yourself a test too.
 
 For pushes you send yourself with `IPushNotificationService`, check `Error.IsRetryable` and `Error.RetryAfter` on each
 delivery: only campaigns keep trying after the call returns.

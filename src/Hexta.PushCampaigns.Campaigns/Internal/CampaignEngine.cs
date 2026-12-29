@@ -119,4 +119,8 @@ internal static partial class CampaignLog
     [LoggerMessage(107, LogLevel.Warning,
         "Campaign {CampaignId}: {Count} recipients failed for a passing reason and are tried again at {NotBefore}")]
     public static partial void RecipientsRetried(ILogger logger, Guid campaignId, int count, DateTimeOffset notBefore);
+
+    [LoggerMessage(108, LogLevel.Error,
+        "Campaign {CampaignId} could not be sent ({ErrorType}); it is tried again when its lease of {LeaseSeconds} seconds ends. Other campaigns go ahead")]
+    public static partial void CampaignFailed(ILogger logger, Guid campaignId, string errorType, int leaseSeconds);
 }

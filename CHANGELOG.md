@@ -3,6 +3,27 @@
 Changes to the .NET packages (`Hexta.PushCampaigns.*`). The Flutter package has its own
 [CHANGELOG](clients/flutter/hexta_push/CHANGELOG.md); the npm packages list theirs in their READMEs.
 
+## 0.10.1
+
+### Fixed
+
+- **A key of the wrong Firebase project no longer switches off your devices.** Firebase then says every device belongs to
+  another project, and campaigns marked each one inactive. Now such devices are kept until the key has reached a device
+  since start-up; the error is `AuthenticationFailed` with the code `SenderIdMismatch`, and log event 106 (Firebase) warns
+  once. After that, a device of another project is still removed, as before.
+- **A key Google refuses** (deleted, disabled, or a wrong server clock) is reported as `AuthenticationFailed`, for example with
+  the code `invalid_grant`, and logged (event 105). It was `Unknown`, and a send to a single device threw Google's exception.
+- **`CredentialFile` is checked at start-up**, like `CredentialJson`: a damaged file, one that can't be read or the app's
+  `google-services.json` stops the start and names the setting. Before, every send failed.
+- **A campaign that throws no longer holds up the others.** The rest of the due campaigns are sent first; then
+  `DispatchDueAsync` throws as before (an `AggregateException` when several failed). Log event 108 names the campaign.
+
+### Added
+
+- **`PushCampaigns:Firebase:CheckOnStart`** (off by default) asks Firebase at start-up to check a message without delivering
+  it, and stops the application when the key is refused, may not send, or Firebase can't be reached. It can't tell whether
+  your devices belong to the key's project.
+
 ## 0.10.0
 
 ### Added
