@@ -240,6 +240,43 @@ public sealed class EngineOnSqliteTests : IDisposable
     }
 
     [Fact]
+    public async Task Passing_failures_are_tried_again_until_the_time_is_over()
+    {
+        foreach (var id in new[] { "ok", "back", "down" })
+        {
+            await AddPersonAsync(id);
+        }
+
+        var backAt = Noon.AddMinutes(10);
+        _push.Handler = token => token == "down-token" || (token == "back-token" && _time.Now < backAt)
+            ? PushDelivery.Failure(token, new PushError(PushErrorCategory.ProviderUnavailable, "Down"))
+            : null;
+        Guid campaignId = default;
+        await InScopeAsync(async services =>
+        {
+            var campaigns = services.GetRequiredService<IPushCampaignService>();
+            var draft = await campaigns.CreateDraftAsync(PushSender.Platform("admin"), "x", [new CampaignContent("en", "T", "Body text")], [], Ct);
+            campaignId = draft.Id;
+            await campaigns.ScheduleAsync(PushSender.Platform("admin"), draft.Id, null, Ct);
+        });
+
+        for (; _time.Now < Noon.AddMinutes(70); _time.Now = _time.Now.AddMinutes(1))
+        {
+            await InScopeAsync(services => services.GetRequiredService<IPushCampaignDispatcher>().DispatchDueAsync(Ct));
+        }
+
+        Assert.Equal((1, 3, 13), (_push.Tokens.Count(x => x == "ok-token"), _push.Tokens.Count(x => x == "back-token"), _push.Tokens.Count(x => x == "down-token")));
+        await InScopeAsync(async services =>
+        {
+            var store = services.GetRequiredService<IPushCampaignStore>();
+            Assert.Equal(CampaignStatus.Sent, (await store.GetCampaignAsync(campaignId, Ct))!.Status);
+            var results = (await store.GetResultsAsync(campaignId, Ct)).ToDictionary(x => x.RecipientId);
+            Assert.Equal((RecipientOutcome.Sent, backAt), (results["back"].Outcome, results["back"].At));
+            Assert.Equal((RecipientOutcome.Failed, Noon.AddMinutes(60)), (results["down"].Outcome, results["down"].At));
+        });
+    }
+
+    [Fact]
     public async Task Abandoned_send_resumes_after_the_lease_without_duplicates()
     {
         foreach (var id in new[] { "a", "b", "c" })

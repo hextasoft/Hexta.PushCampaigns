@@ -94,7 +94,7 @@ preferences (offers on/off, language) are stored by the package itself, register
     "Personalisation": [ { "Token": "FirstName", "Fact": "firstName", "Fallback": "there", "Fallbacks": { "ta": "நண்பரே" } } ],
     "ConfirmAudienceAbove": 1000,                            // larger audiences need an explicit confirmation
     "Endpoints": { "OpenTokenKey": "<secret, 32+ characters>", "OpenTokenDays": 30, "DevicePolicy": null, "ReceiptsPerMinute": 300 },   // key required except in Development (temporary key, warning)
-    "Dispatcher": { "IntervalSeconds": 60, "LeaseSeconds": 600 },
+    "Dispatcher": { "IntervalSeconds": 60, "LeaseSeconds": 600, "RetryMinutes": 60 },
     "Providers": { "Browser": "WebPush" }                   // provider per device kind (ADR 0015); others: the default
   }
 }
@@ -136,6 +136,9 @@ configuration fails at start-up (the core package's options validation pattern).
   people, default 1,000): if the process stops after the provider accepted a chunk but before its results were saved,
   the next run sends that chunk again and those people may get the notification twice. The owner accepted this on
   1 Dec 2026; the Android collapse key (the campaign id) makes a repeat replace the first notification on the phone.
+- **Passing failures are tried again** (ADR 0019): people whose push failed because of a rate limit, an outage or the
+  network get no result yet; the campaign goes back to the schedule and tries only them again, about every 5 minutes for
+  `Dispatcher:RetryMinutes` (default 60). Then they are recorded as failed. Timeouts are not tried again.
 - **Each device through its provider:** `Providers` names the push provider for a kind of device (for example
   `"Browser": "WebPush"` with Firebase as the default provider), so one campaign reaches phones and browsers in one
   send (ADR 0015). Kinds not listed go to the default provider; a name that is not registered fails those recipients

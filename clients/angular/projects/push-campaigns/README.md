@@ -192,8 +192,8 @@ Also exported: `PushPreviewComponent`, `AudienceBuilderComponent`, `ImagePickerC
   it. Under Delivered: iPhone delivery is best-effort (only counted when the phone reports it).
 - **Skipped** and **Failed**, each with its reasons and counts (skipped: opted out, never opted in, no device, no device
   in the chosen languages, weekly cap, shop's weekly cap; failed: the provider's error categories in plain words, and
-  unknown categories as the server names them). Quiet hours hold people rather than skip them: while a campaign waits,
-  the report says when sending continues (`state: "waiting"`, `nextAtUtc`).
+  unknown categories as the server names them). Quiet hours hold people rather than skip them, and
+  people whose push failed for a passing reason are tried again before they count as failed: while a campaign waits, the report says when sending continues (`state: "waiting"`, `nextAtUtc`).
 - **Rates**: delivered % and opened % (of sent) per language and device, from the server's rates; "Reached n of N".
 - **Archived** reports (older than the server's keep period) say that only the totals are left.
 - **Breakdowns** by language, by device, and over time by day or hour (hours in the configured time zone): tables with

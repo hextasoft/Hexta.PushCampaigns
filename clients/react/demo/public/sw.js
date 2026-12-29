@@ -35,6 +35,10 @@ self.addEventListener('push', (event) => {
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   const data = event.notification.data || {};
+  // Copying this file? Replace "link" and "target" below with the one line a real app needs:
+  //   const target = data.url || '/';
+  // data.url is the page itself (browsers only; LinkBaseUrl plus the link's path, or the path alone). This demo has none
+  // of those pages, so it shows which link was tapped.
   const link = data.link || '';
   // A link is a configured key ("plan") or an https address.
   const target = link.startsWith('https://') ? link : '/campaigns?link=' + encodeURIComponent(link || 'none');

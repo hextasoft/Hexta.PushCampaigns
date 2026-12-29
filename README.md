@@ -197,6 +197,7 @@ public sealed class MyDbContext(DbContextOptions<MyDbContext> options) : DbConte
 ```
 
 The whole set-up step by step: [Getting Started](https://github.com/hextasoft/Hexta.PushCampaigns/wiki/Getting-Started).
+
 ### The open-token key
 
 Every campaign push carries a signed token so the app can report "opened" before sign-in finishes. Set
@@ -210,8 +211,65 @@ key for the process and logs a warning (opens of pushes sent before a restart ca
 Apps and browsers register with `PUT /devices`; a registration that leaves out the language or time zone keeps the
 stored ones. A browser subscription is always stored in one canonical form (`PushDeviceTokens`), so one browser is one
 device. To copy devices from an older table of your own, use `IPushAudienceRegistry.ImportDeviceAsync`: it adds only
-tokens it doesn't know and never brings back a device the push service said is gone. Browser pushes carry the page to
-open in `data.url` (set `LinkBaseUrl` to get absolute addresses).
+tokens it doesn't know and never brings back a device the push service said is gone.
+
+### What a tap opens
+
+Each text of a campaign can have a link: a key from your settings, or any `https` address. The editor offers the keys:
+
+```json
+"PushCampaigns": {
+  "Campaigns": {
+    "Links": [ { "Key": "plan", "Label": "Plan & billing", "Path": "/business/plan" } ],
+    "LinkBaseUrl": "https://app.example.com"
+  }
+}
+```
+
+| Tapped on | What happens | What you write |
+|---|---|---|
+| Android and iPhone (`hexta_push`) | The app opens, also when it was closed, and `onLink` gets the key or address | Which screen each key opens |
+| Browser | The push carries the finished address in `data.url`: `LinkBaseUrl` + `Path`, or only the path without `LinkBaseUrl` | One line in your service worker |
+
+Flutter, with your own router:
+
+```dart
+onLink: (link) => router.go(switch (link) {
+  'plan' => '/business/plan',
+  _ => '/home', // a key this version of the app doesn't know, or an https address
+}),
+holdLinksUntilReady: true, // the link waits until you call push.ready(), once sign-in and routing are set up
+```
+
+Browser, in the service worker:
+
+```js
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const data = event.notification.data || {};
+  event.waitUntil(self.clients.openWindow(data.url || '/'));
+});
+```
+
+A complete service worker, which also reports "delivered" and "opened":
+[Angular, step 8](https://github.com/hextasoft/Hexta.PushCampaigns/wiki/Angular#8-add-the-service-worker) (the same file works
+for React and plain pages). Without a link, the app just opens and the browser opens `/`. Old app versions stay installed
+for a long time, so keep a default screen for keys they don't know.
+
+### When a push fails
+
+- **Passing problems** (rate limit, provider outage, network): the library tries again within seconds where that can help.
+  If it isn't enough, a campaign keeps those people waiting and tries them again about every 5 minutes, or later when the
+  provider asks for it, for up to an hour. The report says `waiting` meanwhile. People who already got the push don't get it
+  again.
+- **After that hour** they are recorded as failed, with the reason. Change the time with
+  `PushCampaigns:Campaigns:Dispatcher:RetryMinutes` (default 60, at most 1,440; 0 records the failure at once).
+- **Timeouts are not tried again**, because the push may have arrived.
+- **Lasting problems** (wrong keys, a refused message) are recorded as failed at once. A device that is no longer
+  registered stops getting campaigns until it registers again.
+
+For pushes you send yourself with `IPushNotificationService`, check `Error.IsRetryable` and `Error.RetryAfter` on each
+delivery: only campaigns keep trying after the call returns.
 
 ### Pictures
 

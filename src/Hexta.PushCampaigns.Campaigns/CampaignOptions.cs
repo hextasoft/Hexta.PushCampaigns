@@ -444,6 +444,15 @@ public sealed class DispatcherOptions
     /// restart or crash), another run resumes the campaign after this time. 60 to 7,200; default 600.
     /// </summary>
     public int LeaseSeconds { get; set; } = 600;
+
+    /// <summary>
+    /// Minutes to keep trying people whose push failed for a passing reason (rate limit, provider outage, network
+    /// failure), counted from when the campaign could first go to them. They are tried again about every 5 minutes, or
+    /// later when the provider asks for it, and recorded as failed when this time is over. People who already got the
+    /// push don't get it again, and timeouts are not retried (the push may have arrived). 0 to 1,440; default 60;
+    /// 0 records the failure at once.
+    /// </summary>
+    public int RetryMinutes { get; set; } = 60;
 }
 
 /// <summary>A word replaced per recipient in a campaign's title and text, such as <c>{FirstName}</c>.</summary>

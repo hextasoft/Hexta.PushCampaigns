@@ -123,7 +123,7 @@ Campaign:
 - `{FirstName}` and other configured words are filled per person by the server; unknown `{Words}` are refused.
 - Operators: multiSelect `in` / `notIn`; choice `eq` with one value; daysAgo `withinDays` / `olderThanDays` with
   `days`; language and device dimensions `in`.
-- `notBeforeUtc`: when some people were inside their quiet hours, the time the campaign goes out to the next of them.
+- `notBeforeUtc`: when some people wait (quiet hours, or another try after a passing failure), the time the campaign continues.
 - `targeted`: people matched when it went out (for "n of N").
 
 ## Delivery report
@@ -152,8 +152,8 @@ Campaign:
   device reported it; opening counts as delivered) → opened. Failed is apart. Rates are per cent of sent, null when
   nothing was sent.
 - `progress` is set while scheduled or sending once the audience was planned, null otherwise. `state`: `draft`,
-  `queued`, `sending`, `waiting` (some people are in their quiet hours; `nextAtUtc` says when it continues), `done`,
-  `cancelled`.
+  `queued`, `sending`, `waiting` (some people are in their quiet hours, or are tried again after a passing failure;
+  `nextAtUtc` says when it continues), `done`, `cancelled`. People tried again are in no count until they have a result.
 - Skip reasons: `optedOut`, `notOptedIn`, `noDevice`, `noLanguage` (none of their devices is in a language the
   campaign's Language condition allows), `weeklyCap`, `tenantCap`. Quiet hours hold people rather than skip them, and
   text falls back to the default language, so `quietHours` and `noLanguageText` never appear.

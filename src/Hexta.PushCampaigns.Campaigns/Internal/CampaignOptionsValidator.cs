@@ -137,6 +137,7 @@ internal sealed partial class CampaignOptionsValidator : IValidateOptions<Campai
         {
             CheckRange(failures, "Dispatcher.IntervalSeconds", options.Dispatcher.IntervalSeconds, 5, 3600);
             CheckRange(failures, "Dispatcher.LeaseSeconds", options.Dispatcher.LeaseSeconds, 60, 7200);
+            CheckRange(failures, "Dispatcher.RetryMinutes", options.Dispatcher.RetryMinutes, 0, 1440);
         }
 
         return failures.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(failures);

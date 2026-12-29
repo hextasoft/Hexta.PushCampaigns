@@ -19,6 +19,18 @@ Changes to the .NET packages (`Hexta.PushCampaigns.*`). The Flutter package has 
   and read while the storage fails.
 - **`CheckOnStart`** (S3 and Azure, off by default) stops the application at start-up when the bucket or container
   doesn't exist, the keys are refused or the storage can't be reached.
+- **Campaigns try passing failures again.** People whose push failed because of a rate limit, a provider outage or the
+  network are tried again about every 5 minutes for up to an hour, instead of being recorded as failed at once. Nobody who
+  got the push gets it twice, and timeouts are not tried again. `Dispatcher:RetryMinutes` changes the time; 0 gives the old
+  behaviour. No migration is needed.
+- README: what a tap opens on phones and in browsers, and what happens when a push fails.
+
+### Changed
+
+- The report's `state` is `waiting` whenever the campaign continues at a known time, also when nobody has a result yet
+  (it was `queued`). The pages' `stateWaiting` text no longer mentions only quiet hours.
+- Log event 102 names the campaign, and 105 (resumed) is logged only after a dispatcher really stopped. New: 107, people
+  tried again.
 
 ### Security
 
@@ -27,8 +39,8 @@ Changes to the .NET packages (`Hexta.PushCampaigns.*`). The Flutter package has 
   packages, which sign only pictures in their own folder, or add that check to your class. A bucket used only for
   pictures is not affected.
 
-Docs: the README has an example for every storage. The npm and Flutter packages move to 0.10.0 with the .NET ones and have
-no changes of their own.
+Docs: the README has an example for every storage. The npm and Flutter packages move to 0.10.0 with the .NET ones; their
+only change is the `stateWaiting` text in the pages.
 
 ## 0.9.3
 ### Added

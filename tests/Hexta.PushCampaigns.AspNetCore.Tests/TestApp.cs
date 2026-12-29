@@ -276,6 +276,9 @@ internal sealed class RecordingPush : IPushNotificationService
 {
     public List<PushNotification> Sent { get; } = [];
 
+    /// <summary>When set, every device fails with it.</summary>
+    public PushError? FailWith { get; set; }
+
     public Task<PushSendResult> SendAsync(PushNotification notification, CancellationToken cancellationToken = default)
     {
         lock (Sent)
@@ -284,7 +287,7 @@ internal sealed class RecordingPush : IPushNotificationService
         }
 
         var tokens = ((DeviceListTarget)notification.Target).Tokens;
-        return Task.FromResult(PushSendResult.Create("Fake", [.. tokens.Select(x => PushDelivery.Success(x, "m"))]));
+        return Task.FromResult(PushSendResult.Create("Fake", [.. tokens.Select(x => FailWith is null ? PushDelivery.Success(x, "m") : PushDelivery.Failure(x, FailWith))]));
     }
 
     public async Task<PushBatchResult> SendBatchAsync(IReadOnlyList<PushNotification> notifications, CancellationToken cancellationToken = default)

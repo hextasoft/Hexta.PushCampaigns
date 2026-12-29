@@ -84,6 +84,19 @@ Future<void> main() async {
 }
 ```
 
+`routeForLink` is your own function. It turns the keys from the server's `Links` into your app's routes:
+
+```dart
+String routeForLink(String link) => switch (link) {
+      'plan' => '/business/plan',
+      'themes' => '/settings/themes',
+      _ => '/home', // a key this version of the app doesn't know, or an https address
+    };
+```
+
+A campaign without a link only opens the app. A tap that starts the app works the same way: with `holdLinksUntilReady`, the
+link waits for `push.ready()`.
+
 Other calls:
 
 | Call | What it does |

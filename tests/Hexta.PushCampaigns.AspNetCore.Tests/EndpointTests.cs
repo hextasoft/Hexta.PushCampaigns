@@ -251,6 +251,26 @@ public sealed class ReportTests
     }
 
     [Fact]
+    public async Task Report_says_waiting_while_people_are_tried_again()
+    {
+        await using var app = await StartAsync();
+        await EditorTests.AddUsersAsync(app, "u1");
+        var id = (await JsonAsync(await app.AdminAsync(HttpMethod.Post, "/campaigns", Campaign())))["id"].Text();
+        await app.AdminAsync(HttpMethod.Post, $"/campaigns/{id}/schedule", new { confirm = true });
+        Assert.Equal("queued", (await JsonAsync(await app.AdminAsync(HttpMethod.Get, $"/campaigns/{id}/results")))["state"].Text());
+
+        app.Push.FailWith = new PushError(PushErrorCategory.ProviderUnavailable, "Down");
+        await using var scope = app.Services.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<IPushCampaignDispatcher>().DispatchDueAsync(Ct);
+
+        var report = await JsonAsync(await app.AdminAsync(HttpMethod.Get, $"/campaigns/{id}/results"));
+        Assert.Equal(("scheduled", "waiting"), (report["status"].Text(), report["state"].Text()));
+        Assert.NotEmpty(report["nextAtUtc"].Text());
+        Assert.Equal((0, 1), (report["progress"]!["done"].Number(), report["progress"]!["total"].Number()));
+        Assert.Empty(report["failedByReason"]!.AsArray());
+    }
+
+    [Fact]
     public async Task Receipts_need_only_the_signed_token_and_feed_the_report()
     {
         var (app, id) = await SentCampaignAsync();

@@ -134,11 +134,11 @@ public interface IPushCampaignStore
 
     /// <summary>
     /// Gives a sending campaign back to the schedule until a time, releasing the lease: some recipients are in their
-    /// quiet hours and get it when their window ends. False when it is no longer sending under this lease.
+    /// quiet hours, or are tried again after a passing failure. False when it is no longer sending under this lease.
     /// </summary>
     /// <param name="id">The campaign.</param>
     /// <param name="leaseId">The dispatcher run holding it.</param>
-    /// <param name="notBefore">When the next recipients' quiet hours end.</param>
+    /// <param name="notBefore">When it continues.</param>
     /// <param name="cancellationToken">Cancels the write.</param>
     /// <returns>True when it was released.</returns>
     Task<bool> ReleaseLeaseAsync(Guid id, Guid leaseId, DateTimeOffset notBefore, CancellationToken cancellationToken);
@@ -481,7 +481,8 @@ public interface IPushCampaignDispatcher
     /// <summary>
     /// Sends every scheduled campaign that is due, and resumes any campaign a stopped dispatcher left half-sent
     /// (its lease expired), sending only to recipients with no recorded result. During the configured quiet hours
-    /// nothing is sent: scheduled campaigns are held to the end of the window.
+    /// nothing is sent: scheduled campaigns are held to the end of the window. People whose push failed for a passing
+    /// reason are tried again by later runs (<see cref="DispatcherOptions.RetryMinutes"/>).
     /// </summary>
     /// <param name="cancellationToken">Cancels the run.</param>
     /// <returns>What went out and what waits.</returns>
