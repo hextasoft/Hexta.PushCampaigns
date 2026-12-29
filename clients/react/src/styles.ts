@@ -208,6 +208,9 @@ export const PUSH_CAMPAIGNS_CSS = `
 .hpc .hpc-picker__thumb { display: block; width: 100%; aspect-ratio: 2 / 1; object-fit: cover; border-radius: var(--_radius-sm); border: 1px solid var(--_border); background: var(--_surface-muted); }
 .hpc .hpc-picker__thumb--dark { background: #1c1c1e; }
 .hpc .hpc-picker__row { display: flex; gap: 6px; flex-wrap: wrap; }
+.hpc .hpc-picker__address { display: flex; gap: 6px; align-items: center; }
+.hpc .hpc-picker__address .hpc-input { flex: 1; min-width: 0; }
+.hpc .hpc-picker__address .hpc-btn { flex: none; }
 .hpc .hpc-picker__cropper { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid var(--_border); border-radius: var(--_radius-sm); background: var(--_surface-muted); }
 .hpc .hpc-picker__cropper-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
 .hpc .hpc-cropper { display: flex; flex-direction: column; gap: 8px; max-width: 640px; }

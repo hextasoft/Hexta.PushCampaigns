@@ -1,5 +1,5 @@
 import * as core from '@hexta/push-campaigns-core';
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { useState } from 'react';
 import { ImagePicker, type PushImageTheme, type PushPicture } from './image-picker';
 import { FakeServer, Reply, renderWithPush } from '../test/server';
@@ -163,5 +163,44 @@ describe('ImagePicker', () => {
     expect(changes).toEqual([['dark', null]]);
     expect(screen.queryByTestId('thumb-dark')).toBeNull();
     expect(screen.getByTestId('thumb-light')).toBeTruthy();
+  });
+
+  it('uses a picture by its web address, without a key or an upload', () => {
+    const server = new FakeServer().on('GET /config', sampleConfig());
+    const { changes } = setup(server);
+    const field = screen.getByRole('textbox', { name: 'Light mode picture web address' }) as HTMLInputElement;
+    fireEvent.change(field, { target: { value: ' https://minio.example.com/push/a.png?X-Amz-Signature=ab%2Fc ' } });
+    fireEvent.click(within(screen.getByTestId('slot-light')).getByRole('button', { name: 'Use address' }));
+    expect(changes).toEqual([['light', { key: null, url: 'https://minio.example.com/push/a.png?X-Amz-Signature=ab%2Fc' }]]);
+    expect(field.value).toBe('');
+    expect(server.callsTo('POST /images')).toHaveLength(0);
+
+    fireEvent.error(screen.getByTestId('thumb-light'));
+    expect(screen.getByText(/This picture could not be loaded/)).toBeTruthy();
+  });
+
+  it('takes a typed address when the field is left or Enter is pressed, and refuses one that is not https', () => {
+    const { changes } = setup();
+    const field = screen.getByRole('textbox', { name: 'Dark mode (optional) picture web address' }) as HTMLInputElement;
+    fireEvent.change(field, { target: { value: 'http://cdn.example.com/d.png' } });
+    fireEvent.keyDown(field, { key: 'Enter' });
+    expect(changes).toEqual([]);
+    expect(field.getAttribute('aria-invalid')).toBe('true');
+    expect(screen.getByRole('alert').textContent).toContain('starting with https://');
+
+    fireEvent.change(field, { target: { value: 'https://cdn.example.com/d.png' } });
+    fireEvent.blur(field);
+    expect(changes).toEqual([['dark', { key: null, url: 'https://cdn.example.com/d.png' }]]);
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('offers only the web address when the server has no picture store', () => {
+    renderWithPush(
+      <ImagePicker limits={{ maxBytes: 1048576, aspectRatio: '2:1', upload: false }} onChange={() => {}} />,
+      new FakeServer().on('GET /config', sampleConfig()),
+    );
+    expect(screen.queryByRole('button', { name: 'Choose Light mode picture' })).toBeNull();
+    expect(screen.queryByTestId('file-light')).toBeNull();
+    expect(screen.getByRole('textbox', { name: 'Light mode picture web address' })).toBeTruthy();
   });
 });

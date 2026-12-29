@@ -2,6 +2,7 @@ import { ChangeDetectionStrategy, Component, computed, inject, input, output, si
 import { cropToTarget, roundCrop, type CropArea } from '@hexta/push-campaigns-core';
 import { firstValueFrom } from 'rxjs';
 import { PushCampaignsApi } from '../api';
+import { isHttpsUrl } from '../logic/editor-model';
 import { checkImageFile, readImageSize } from '../logic/image-check';
 import { notificationImageRules, planImage, renderToTarget } from '../logic/notification-image';
 import { PushCampaignsSettings } from '../options';
@@ -24,6 +25,8 @@ let pickerIds = 0;
  * - uploads go to `POST /images` (multipart: the file and its theme → `{ key, url, … }`); the key is what the campaign
  *   keeps (`imageKeyChange`), the address is for the preview (`imageUrlChange`); a refusal is shown as the server
  *   gives it, and the server's warnings are shown with the upload notice.
+ * Or a picture that is already online is used by its https address (any storage or CDN): the key is null then, nothing is
+ * uploaded, and it is the only way when the server has no picture store (`limits.upload` false).
  * The dark picture is optional: phones in dark mode fall back to the light one.
  */
 @Component({
@@ -39,6 +42,9 @@ let pickerIds = 0;
     .thumb { display: block; width: 100%; aspect-ratio: 2 / 1; object-fit: cover; border-radius: var(--_radius-sm); border: 1px solid var(--_border); background: var(--_surface-muted); }
     .thumb.dark { background: #1c1c1e; }
     .row { display: flex; gap: 6px; flex-wrap: wrap; }
+    .address { display: flex; gap: 6px; align-items: center; }
+    .address .hpc-input { flex: 1; min-width: 0; }
+    .address .hpc-btn { flex: none; }
     .cropper { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid var(--_border); border-radius: var(--_radius-sm); background: var(--_surface-muted); }
     .cropper-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
     @media (max-width: 480px) { .grid { grid-template-columns: minmax(0, 1fr); } }
@@ -52,7 +58,7 @@ export class ImagePickerComponent {
   readonly imageUrl = input<string | null>(null);
   readonly imageUrlDark = input<string | null>(null);
   /** `GET /config` → `image`. */
-  readonly limits = input.required<{ maxBytes: number; aspectRatio: string }>();
+  readonly limits = input.required<{ maxBytes: number; aspectRatio: string; upload?: boolean }>();
   readonly disabled = input(false);
   /** Describes the picture for screen readers (e.g. "Picture for தமிழ்"). */
   readonly alt = input<string | null>(null);
@@ -68,6 +74,12 @@ export class ImagePickerComponent {
   protected readonly uploading = signal<PushImageTheme | null>(null);
   protected readonly error = signal<string | null>(null);
   protected readonly notice = signal<string | null>(null);
+
+  protected readonly canUpload = computed(() => this.limits().upload !== false);
+  protected readonly typed = signal<Record<PushImageTheme, string>>({ light: '', dark: '' });
+  protected readonly invalid = signal<PushImageTheme | null>(null);
+  /** The address that did not load, per mode. */
+  protected readonly broken = signal<Record<PushImageTheme, string | null>>({ light: null, dark: null });
 
   // Cropper state
   protected readonly cropTheme = signal<PushImageTheme | null>(null);
@@ -116,6 +128,7 @@ export class ImagePickerComponent {
 
   /** Checks a picked file and uploads it, scales it, or opens the cropper (public for tests and drag and drop). */
   async choose(theme: PushImageTheme, file: File): Promise<void> {
+    this.invalid.set(null);
     this.error.set(null);
     this.notice.set(null);
     const problem = checkImageFile(file, this.limits());
@@ -196,10 +209,43 @@ export class ImagePickerComponent {
 
   protected clear(theme: PushImageTheme): void {
     if (this.cropTheme() === theme) this.cancelCrop();
+    this.invalid.set(null);
     this.error.set(null);
     this.notice.set(null);
     (theme === 'light' ? this.imageKeyChange : this.imageKeyDarkChange).emit(null);
     (theme === 'light' ? this.imageUrlChange : this.imageUrlDarkChange).emit(null);
+  }
+
+  protected setTyped(theme: PushImageTheme, value: string): void {
+    this.typed.update((all) => ({ ...all, [theme]: value }));
+  }
+
+  protected setBroken(theme: PushImageTheme, url: string | null): void {
+    this.broken.update((all) => ({ ...all, [theme]: url }));
+  }
+
+  /** Uses the typed web address (on Enter, the button, or leaving the field, so a typed address is never lost). */
+  protected applyAddress(theme: PushImageTheme): void {
+    const address = this.typed()[theme].trim();
+    if (!address) {
+      if (this.invalid() === theme) {
+        this.invalid.set(null);
+        this.error.set(null);
+      }
+      return;
+    }
+    this.notice.set(null);
+    if (!isHttpsUrl(address)) {
+      this.invalid.set(theme);
+      this.error.set(this.settings.labels.imageAddressInvalid);
+      return;
+    }
+    this.invalid.set(null);
+    this.error.set(null);
+    this.setTyped(theme, '');
+    (theme === 'light' ? this.imageKeyChange : this.imageKeyDarkChange).emit(null);
+    (theme === 'light' ? this.imageUrlChange : this.imageUrlDarkChange).emit(address);
+    this.notice.set(this.settings.text('imageAddressUsed', { slot: this.slotName(theme) }));
   }
 
   private asFile(blob: Blob, theme: PushImageTheme): File {

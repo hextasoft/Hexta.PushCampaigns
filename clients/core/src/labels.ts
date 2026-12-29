@@ -137,6 +137,13 @@ export const DEFAULT_PUSH_CAMPAIGN_LABELS = {
   imageUnreadable: 'That picture could not be read. Try another file.',
   imageUploadFailed: 'The picture could not be uploaded. Please try again.',
   imageRefused: 'The server did not accept this picture: {reason}',
+  imageAddressHint: 'A web address of a picture can be on any storage or CDN. It must start with https:// and open without signing in. Use JPG or PNG: iPhones don’t show WebP.',
+  imageAddressSlot: '{slot} picture web address',
+  imageAddressPlaceholder: 'https://',
+  imageAddressUse: 'Use address',
+  imageAddressInvalid: 'Enter the picture’s full web address starting with https://',
+  imageAddressUsed: '{slot} picture set from its web address.',
+  imageNotLoaded: 'This picture could not be loaded. Check that its address opens in a private window without signing in.',
   imagePreviewAlt: 'Picture for {language}',
   imageAlt: 'Picture for the push',
 

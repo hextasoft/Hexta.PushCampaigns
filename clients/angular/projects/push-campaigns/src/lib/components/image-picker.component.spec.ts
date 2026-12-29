@@ -258,4 +258,43 @@ describe('ImagePickerComponent', () => {
     expect(dark).toEqual([null]);
     expect(light).toEqual([]);
   });
+
+  it('uses a picture by its web address, without a key or an upload, and refuses one that is not https', async () => {
+    await settle();
+    const field = root().querySelector<HTMLInputElement>('input[aria-label="Light mode picture web address"]')!;
+    const type = (value: string) => {
+      field.value = value;
+      field.dispatchEvent(new Event('input'));
+    };
+    type('http://cdn.example.com/a.png');
+    field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', cancelable: true }));
+    await settle();
+    expect(light).toEqual([]);
+    expect(field.getAttribute('aria-invalid')).toBe('true');
+    expect(root().querySelector('[role="alert"]')?.textContent).toContain('starting with https://');
+
+    type(' https://minio.example.com/push/a.png?X-Amz-Signature=ab%2Fc ');
+    field.dispatchEvent(new Event('blur'));
+    await settle();
+    expect(lightKeys).toEqual([null]);
+    expect(light).toEqual(['https://minio.example.com/push/a.png?X-Amz-Signature=ab%2Fc']);
+    expect(field.value).toBe('');
+    expect(root().querySelector('[role="alert"]')).toBeNull();
+    http.expectNone('/api/push/images');
+  });
+
+  it('says when the picture does not load', async () => {
+    fixture.componentRef.setInput('imageUrl', 'https://cdn.example.com/missing.png');
+    await settle();
+    root().querySelector('[data-testid="thumb-light"]')!.dispatchEvent(new Event('error'));
+    await settle();
+    expect(root().textContent).toContain('This picture could not be loaded.');
+  });
+
+  it('offers only the web address when the server has no picture store', async () => {
+    fixture.componentRef.setInput('limits', { maxBytes: 1048576, aspectRatio: '2:1', upload: false });
+    await settle();
+    expect(root().querySelector('input[type="file"]')).toBeNull();
+    expect(root().querySelectorAll('input[type="url"]')).toHaveLength(2);
+  });
 });

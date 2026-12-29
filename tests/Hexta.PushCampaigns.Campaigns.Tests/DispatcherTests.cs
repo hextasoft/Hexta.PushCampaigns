@@ -128,7 +128,7 @@ public sealed class DispatcherTests
         Assert.Equal(PushPriority.High, sent.Priority);
         Assert.Equal(id, sent.CollapseKey);
         Assert.Equal(
-            ["body", "campaignId", "channel", "image", "imageDark", "link", "openToken", "title"],
+            ["body", "campaignId", "channel", "image", "link", "openToken", "title"],
             sent.Data.Keys.Order(StringComparer.Ordinal));
         Assert.Equal(id, sent.Data[CampaignDataKeys.CampaignId]);
         Assert.Equal("Diwali", sent.Data[CampaignDataKeys.Title]);

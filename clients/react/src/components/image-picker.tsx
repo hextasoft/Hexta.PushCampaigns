@@ -1,6 +1,7 @@
 import {
   checkImageFile,
   cropToTarget,
+  isHttpsUrl,
   notificationImageRules,
   planImage,
   problemMessages,
@@ -15,7 +16,10 @@ import { Cropper } from './cropper';
 
 export type PushImageTheme = 'light' | 'dark';
 
-/** An uploaded picture: the store's key (what the campaign keeps) and its address (for the preview). */
+/**
+ * A picture: an uploaded one has the store's key (what the campaign keeps) and its address (for the preview); one given
+ * by its web address has no key.
+ */
 export interface PushPicture {
   key: string | null;
   url: string;
@@ -25,11 +29,11 @@ export interface ImagePickerProps {
   imageUrl?: string | null;
   imageUrlDark?: string | null;
   /** `GET /config` → `image`. */
-  limits: { maxBytes: number; aspectRatio: string };
+  limits: { maxBytes: number; aspectRatio: string; /** False: no picture store, so only web addresses. */ upload?: boolean };
   disabled?: boolean;
   /** Describes the picture for screen readers (e.g. "Picture for தமிழ்"). */
   alt?: string | null;
-  /** A picture was uploaded for a mode, or removed (null). */
+  /** A picture was uploaded or given by its web address for a mode, or removed (null). */
   onChange: (theme: PushImageTheme, picture: PushPicture | null) => void;
 }
 
@@ -43,6 +47,8 @@ const THEMES: PushImageTheme[] = ['light', 'dark'];
  * - anything else opens the cropper locked to the shape; the result is drawn 1024 wide;
  * - scaled and cropped pictures are JPEG, the quality stepped down until they fit the size limit;
  * - uploads go to `POST /images` with the theme; a refusal is shown in the server's words, warnings with the notice.
+ * Or a picture that is already online is used by its https address (any storage or CDN); nothing is uploaded then, and it
+ * is the only way when the server has no picture store (`limits.upload` false).
  * The dark picture is optional: phones in dark mode fall back to the light one.
  */
 export function ImagePicker({ imageUrl = null, imageUrlDark = null, limits, disabled = false, alt = null, onChange }: ImagePickerProps) {
@@ -59,10 +65,38 @@ export function ImagePicker({ imageUrl = null, imageUrlDark = null, limits, disa
   const [crop, setCrop] = useState<{ theme: PushImageTheme; file: File; size: { width: number; height: number } } | null>(null);
   const [cropArea, setCropArea] = useState<CropArea | null>(null);
   const [cropError, setCropError] = useState<string | null>(null);
+  const [typed, setTyped] = useState<Record<PushImageTheme, string>>({ light: '', dark: '' });
+  const [invalid, setInvalid] = useState<PushImageTheme | null>(null);
+  /** The address that did not load, per mode. */
+  const [broken, setBroken] = useState<Record<PushImageTheme, string | null>>({ light: null, dark: null });
+  const canUpload = limits.upload !== false;
 
   const slotName = (theme: PushImageTheme) => (theme === 'light' ? labels.imageLight : labels.imageDark);
   const urlFor = (theme: PushImageTheme) => (theme === 'light' ? imageUrl : imageUrlDark);
   const asFile = (blob: Blob, theme: PushImageTheme) => new File([blob], `push-${theme}.jpg`, { type: blob.type || 'image/jpeg' });
+
+  /** Uses the typed web address (on Enter, the button, or leaving the field, so a typed address is never lost). */
+  const applyAddress = (theme: PushImageTheme) => {
+    const address = typed[theme].trim();
+    if (!address) {
+      if (invalid === theme) {
+        setInvalid(null);
+        setError(null);
+      }
+      return;
+    }
+    setNotice(null);
+    if (!isHttpsUrl(address)) {
+      setInvalid(theme);
+      setError(labels.imageAddressInvalid);
+      return;
+    }
+    setInvalid(null);
+    setError(null);
+    setTyped((all) => ({ ...all, [theme]: '' }));
+    onChange(theme, { key: null, url: address });
+    setNotice(settings.text('imageAddressUsed', { slot: slotName(theme) }));
+  };
 
   const upload = async (theme: PushImageTheme, file: File): Promise<boolean> => {
     setUploading(theme);
@@ -93,6 +127,7 @@ export function ImagePicker({ imageUrl = null, imageUrlDark = null, limits, disa
 
   /** Checks a picked file and uploads it, scales it, or opens the cropper. */
   const choose = async (theme: PushImageTheme, file: File) => {
+    setInvalid(null);
     setError(null);
     setNotice(null);
     const problem = checkImageFile(file, limits);
@@ -154,6 +189,7 @@ export function ImagePicker({ imageUrl = null, imageUrlDark = null, limits, disa
 
   const clear = (theme: PushImageTheme) => {
     if (crop?.theme === theme) cancelCrop();
+    setInvalid(null);
     setError(null);
     setNotice(null);
     onChange(theme, null);
@@ -176,8 +212,13 @@ export function ImagePicker({ imageUrl = null, imageUrlDark = null, limits, disa
           exampleHeight: rules.targetHeight,
         })}
       </span>
-      <span className="hpc-hint">
-        {settings.text('imageAutoNote', { width: rules.targetWidth, height: rules.targetHeight, ratio })}
+      {canUpload && (
+        <span className="hpc-hint">
+          {settings.text('imageAutoNote', { width: rules.targetWidth, height: rules.targetHeight, ratio })}
+        </span>
+      )}
+      <span className="hpc-hint" id={`${id}-address-hint`}>
+        {labels.imageAddressHint}
       </span>
 
       <div className="hpc-picker__grid">
@@ -193,42 +234,85 @@ export function ImagePicker({ imageUrl = null, imageUrlDark = null, limits, disa
                   src={url}
                   alt={`${alt || labels.imageAlt} (${slotName(theme)})`}
                   data-testid={`thumb-${theme}`}
+                  onError={() => setBroken((all) => ({ ...all, [theme]: url }))}
+                  onLoad={() => setBroken((all) => ({ ...all, [theme]: null }))}
                 />
               )}
+              {url && broken[theme] === url && (
+                <span className="hpc-error" role="status">
+                  {labels.imageNotLoaded}
+                </span>
+              )}
               <div className="hpc-picker__row">
-                <input
-                  ref={(element) => {
-                    fileInputs.current[theme] = element;
-                  }}
-                  className="hpc-sr-only"
-                  type="file"
-                  name={`${id}-${theme}`}
-                  accept={rules.allowedMimeTypes.join(',')}
-                  tabIndex={-1}
-                  aria-hidden="true"
-                  data-testid={`file-${theme}`}
-                  onChange={(event) => {
-                    const file = event.target.files?.[0];
-                    event.target.value = '';
-                    if (file) void choose(theme, file);
-                  }}
-                />
-                <button
-                  type="button"
-                  className="hpc-btn hpc-btn--sm"
-                  disabled={disabled || uploading !== null || crop?.theme === theme}
-                  aria-label={settings.text('imageChooseSlot', { slot: slotName(theme) })}
-                  aria-describedby={`${id}-hint`}
-                  aria-busy={uploading === theme || undefined}
-                  onClick={() => fileInputs.current[theme]?.click()}
-                >
-                  {uploading === theme ? labels.imageUploading : url ? labels.imageReplace : labels.imageChoose}
-                </button>
+                {canUpload && (
+                  <>
+                    <input
+                      ref={(element) => {
+                        fileInputs.current[theme] = element;
+                      }}
+                      className="hpc-sr-only"
+                      type="file"
+                      name={`${id}-${theme}`}
+                      accept={rules.allowedMimeTypes.join(',')}
+                      tabIndex={-1}
+                      aria-hidden="true"
+                      data-testid={`file-${theme}`}
+                      onChange={(event) => {
+                        const file = event.target.files?.[0];
+                        event.target.value = '';
+                        if (file) void choose(theme, file);
+                      }}
+                    />
+                    <button
+                      type="button"
+                      className="hpc-btn hpc-btn--sm"
+                      disabled={disabled || uploading !== null || crop?.theme === theme}
+                      aria-label={settings.text('imageChooseSlot', { slot: slotName(theme) })}
+                      aria-describedby={`${id}-hint`}
+                      aria-busy={uploading === theme || undefined}
+                      onClick={() => fileInputs.current[theme]?.click()}
+                    >
+                      {uploading === theme ? labels.imageUploading : url ? labels.imageReplace : labels.imageChoose}
+                    </button>
+                  </>
+                )}
                 {url && uploading !== theme && (
                   <button type="button" className="hpc-btn hpc-btn--sm hpc-btn--ghost" disabled={disabled} onClick={() => clear(theme)}>
                     {settings.text('imageRemoveSlot', { slot: slotName(theme) })}
                   </button>
                 )}
+              </div>
+              <div className="hpc-picker__address">
+                <input
+                  className="hpc-input"
+                  type="url"
+                  inputMode="url"
+                  autoComplete="off"
+                  aria-label={settings.text('imageAddressSlot', { slot: slotName(theme) })}
+                  aria-describedby={`${id}-address-hint`}
+                  aria-invalid={invalid === theme || undefined}
+                  placeholder={labels.imageAddressPlaceholder}
+                  disabled={disabled || uploading !== null || crop?.theme === theme}
+                  value={typed[theme]}
+                  onChange={(event) => {
+                    const value = event.target.value;
+                    setTyped((all) => ({ ...all, [theme]: value }));
+                  }}
+                  onBlur={() => applyAddress(theme)}
+                  onKeyDown={(event) => {
+                    if (event.key !== 'Enter') return;
+                    event.preventDefault();
+                    applyAddress(theme);
+                  }}
+                />
+                <button
+                  type="button"
+                  className="hpc-btn hpc-btn--sm"
+                  disabled={disabled || uploading !== null || crop?.theme === theme || !typed[theme].trim()}
+                  onClick={() => applyAddress(theme)}
+                >
+                  {labels.imageAddressUse}
+                </button>
               </div>
             </div>
           );

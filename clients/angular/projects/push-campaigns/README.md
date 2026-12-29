@@ -164,6 +164,8 @@ Also exported: `PushPreviewComponent`, `AudienceBuilderComponent`, `ImagePickerC
   the quality stepped down (0.92 → 0.5) until they fit the size limit. Uploads go to `POST /images` with the theme; the campaign keeps the
   picture store's key (`imageKey`, `imageKeyDark`) and the preview shows the returned address. The server's warnings
   (for example a shape other than 2:1) are shown with the upload notice; a refusal is shown as the server words it.
+  A picture already online can be given by its https web address instead (any storage or CDN); without a picture store
+  (`image.upload` false) that is the only choice.
   A language without its own picture uses the default language's, and the preview says so.
 - **Link**: a configured link, a full `https://` address, or nothing (the app's home screen); one link for all languages.
 - **Who gets it**: devices from `config.devices`, then one condition per dimension: multiSelect *is any of* / *is none
