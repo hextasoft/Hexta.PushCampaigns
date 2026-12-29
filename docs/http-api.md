@@ -31,7 +31,8 @@ the signed token from the push and are limited to `Endpoints:ReceiptsPerMinute` 
 
 Bodies are JSON (camelCase, at most 256 KB); times are ISO 8601 UTC; enums are lower case. Errors are RFC 9457 problem
 details: 400 with `errors.campaign` listing every problem, 403, 404 (also for another sender's campaign), 409 (state
-conflicts, confirmation needed), 413, 429, 501 (picture upload not set up).
+conflicts, confirmation needed), 413, 429, 501 (picture upload not set up), 502 (the picture storage refuses) and 503 (the
+picture storage can't be reached; try again later).
 
 Pages are `{ items, total, page, pageSize }` (`page` from 1).
 

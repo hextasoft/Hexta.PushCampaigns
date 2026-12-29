@@ -4,6 +4,7 @@ using Hexta.PushCampaigns.Images.AzureBlob;
 using Hexta.PushCampaigns.Images.AzureBlob.Internal;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 
 namespace Microsoft.Extensions.DependencyInjection;
@@ -49,6 +50,7 @@ public static class AzureBlobCampaignsBuilderExtensions
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<AzureBlobImageStoreOptions>, AzureBlobImageStoreOptionsValidator>());
         services.TryAddSingleton(TimeProvider.System);
         services.Replace(ServiceDescriptor.Singleton<IPushImageStore, AzureBlobImageStore>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, AzureBlobStartCheck>());
         return builder;
     }
 }

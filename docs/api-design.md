@@ -1313,6 +1313,15 @@ devices: unique token hash per scope). The application adds a migration in its o
   `AzureBlobImageStoreOptions`: `ConnectionString`, `Container`, `PublicBaseUrl`, `KeyPrefix`, `SignedUrlDays`,
   `ContainerClient`.
 - Both replace an earlier `IPushImageStore` and check their options at start-up. The store classes are internal.
+- Both have `CheckOnStart` (default false): asks the storage at start-up whether the bucket or container is there.
+
+### Picture storage failures (0.10.0, ADR 0018)
+
+In `Hexta.PushCampaigns.Campaigns`, so a store of the application's own can use them:
+
+- `PushImageStoreException`: `Reason` (`PushImageStoreErrorReason`: `Unknown`, `StorageNotFound`, `AccessDenied`,
+  `Unavailable`), `Store` ("S3", "AzureBlob" or null), `ErrorCode` (the storage's own code), `InnerException` (the SDK's error).
+- The editor's routes answer 503 for `Unavailable` and 502 for the others, without the details.
 
 ## 12. Fixes from the first product integration (1 Dec 2026)
 

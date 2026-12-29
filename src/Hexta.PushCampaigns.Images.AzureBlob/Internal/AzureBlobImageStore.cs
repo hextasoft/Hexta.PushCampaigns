@@ -1,3 +1,4 @@
+using Azure;
 using Azure.Storage.Blobs;
 using Azure.Storage.Blobs.Models;
 using Azure.Storage.Blobs.Specialized;
@@ -34,13 +35,21 @@ internal sealed class AzureBlobImageStore : IPushImageStore, IDisposable
     {
         ArgumentNullException.ThrowIfNull(upload);
         var key = ImageStoreRules.NewKey(_options.KeyPrefix, upload.Extension, _time.GetUtcNow());
-        await _container.GetBlobClient(key).UploadAsync(
-            upload.Content,
-            new BlobUploadOptions
-            {
-                HttpHeaders = new BlobHttpHeaders { ContentType = upload.ContentType, CacheControl = ImageStoreRules.CacheControl },
-            },
-            cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await _container.GetBlobClient(key).UploadAsync(
+                upload.Content,
+                new BlobUploadOptions
+                {
+                    HttpHeaders = new BlobHttpHeaders { ContentType = upload.ContentType, CacheControl = ImageStoreRules.CacheControl },
+                },
+                cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception error) when (!cancellationToken.IsCancellationRequested && AzureBlobErrors.From(error) is { } problem)
+        {
+            throw problem;
+        }
+
         return key;
     }
 
@@ -76,6 +85,29 @@ internal sealed class AzureBlobImageStore : IPushImageStore, IDisposable
             Sas = Sas(key, delegation.ExpiresOn).ToSasQueryParameters(delegation.Key, _container.AccountName),
         }.ToUri();
     }
+
+    /// <summary>
+    /// Throws when the container doesn't exist, the credentials are refused or the storage can't be reached. Credentials
+    /// that may only upload are not allowed to look at the container; that is logged and is not a failure.
+    /// </summary>
+    public Task CheckAsync(CancellationToken cancellationToken) => ImageStoreFailures.CheckAsync(
+        async limited =>
+        {
+            try
+            {
+                await _container.GetPropertiesAsync(cancellationToken: limited).ConfigureAwait(false);
+            }
+            catch (RequestFailedException error) when (error.ErrorCode is "AuthorizationPermissionMismatch" or "AuthorizationResourceTypeMismatch")
+            {
+                AzureBlobImageStoreLog.NotChecked(_logger);
+            }
+            catch (Exception error) when (!limited.IsCancellationRequested && AzureBlobErrors.From(error) is { } problem)
+            {
+                throw problem;
+            }
+        },
+        AzureBlobErrors.Unavailable,
+        cancellationToken);
 
     public void Dispose() => _delegationLock.Dispose();
 
@@ -113,6 +145,10 @@ internal sealed class AzureBlobImageStore : IPushImageStore, IDisposable
             Volatile.Write(ref _delegation, delegation);
             return delegation;
         }
+        catch (Exception error) when (!cancellationToken.IsCancellationRequested && AzureBlobErrors.From(error) is { } problem)
+        {
+            throw problem;
+        }
         finally
         {
             _delegationLock.Release();
@@ -127,4 +163,7 @@ internal static partial class AzureBlobImageStoreLog
 {
     [LoggerMessage(401, LogLevel.Warning, "Azure Blob picture store: a campaign uses a picture key outside PushCampaigns:Images:AzureBlob:KeyPrefix, so its address was not signed and the picture may not show")]
     public static partial void NotOwnKey(ILogger logger);
+
+    [LoggerMessage(402, LogLevel.Information, "Azure Blob picture store: the start-up check could not look at the container, because the credentials may not read its properties. Uploads can still work")]
+    public static partial void NotChecked(ILogger logger);
 }

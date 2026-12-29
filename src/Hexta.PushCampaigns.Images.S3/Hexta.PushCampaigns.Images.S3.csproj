@@ -14,10 +14,12 @@
 
   <ItemGroup>
     <PackageReference Include="AWSSDK.S3" />
+    <PackageReference Include="Microsoft.Extensions.Hosting.Abstractions" />
   </ItemGroup>
 
   <ItemGroup>
     <Compile Include="..\Shared\ImageStoreRules.cs" Link="Internal\ImageStoreRules.cs" />
+    <Compile Include="..\Shared\ImageStoreFailures.cs" Link="Internal\ImageStoreFailures.cs" />
   </ItemGroup>
 
   <ItemGroup>

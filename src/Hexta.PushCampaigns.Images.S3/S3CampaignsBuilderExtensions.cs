@@ -4,6 +4,7 @@ using Hexta.PushCampaigns.Images.S3;
 using Hexta.PushCampaigns.Images.S3.Internal;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 
 namespace Microsoft.Extensions.DependencyInjection;
@@ -51,6 +52,7 @@ public static class S3CampaignsBuilderExtensions
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<S3ImageStoreOptions>, S3ImageStoreOptionsValidator>());
         services.TryAddSingleton(TimeProvider.System);
         services.Replace(ServiceDescriptor.Singleton<IPushImageStore, S3ImageStore>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, S3StartCheck>());
         return builder;
     }
 }

@@ -59,6 +59,13 @@ public sealed class S3ImageStoreOptions
     public int SignedUrlDays { get; set; } = ImageStoreRules.MaxSignedUrlDays;
 
     /// <summary>
+    /// Asks the storage at start-up whether the bucket is there, and stops the application with a
+    /// <see cref="Hexta.PushCampaigns.Campaigns.PushImageStoreException"/> when it isn't, the keys are refused or the
+    /// storage can't be reached. Default false, so a short outage of the storage can't keep the application from starting.
+    /// </summary>
+    public bool CheckOnStart { get; set; }
+
+    /// <summary>
     /// Your own client, set in code, instead of one made from <see cref="Region"/>, <see cref="ServiceUrl"/>,
     /// <see cref="ForcePathStyle"/>, <see cref="AccessKey"/> and <see cref="SecretKey"/>. You dispose it.
     /// </summary>

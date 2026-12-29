@@ -47,7 +47,15 @@ internal sealed class S3ImageStore : IPushImageStore, IDisposable
             request.DisableDefaultChecksumValidation = true;
         }
 
-        await _s3.PutObjectAsync(request, cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await _s3.PutObjectAsync(request, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception error) when (!cancellationToken.IsCancellationRequested && S3Errors.From(error) is { } problem)
+        {
+            throw problem;
+        }
+
         return key;
     }
 
@@ -64,15 +72,7 @@ internal sealed class S3ImageStore : IPushImageStore, IDisposable
         }
 
         cancellationToken.ThrowIfCancellationRequested();
-        var signed = new Uri(await _s3.GetPreSignedURLAsync(new GetPreSignedUrlRequest
-        {
-            BucketName = _options.Bucket,
-            Key = key,
-            Verb = HttpVerb.GET,
-            Protocol = Protocol.HTTPS,
-            // A little under the limit, so a small clock difference can't take it over the 7 days S3 allows.
-            Expires = _time.GetUtcNow().UtcDateTime.AddDays(_options.SignedUrlDays).AddMinutes(-5),
-        }).ConfigureAwait(false));
+        var signed = await SignAsync(key, cancellationToken).ConfigureAwait(false);
 
         if (!ImageStoreRules.IsOwnKey(_options.KeyPrefix, key))
         {
@@ -90,11 +90,56 @@ internal sealed class S3ImageStore : IPushImageStore, IDisposable
         return signed;
     }
 
+    /// <summary>
+    /// Throws when the bucket doesn't exist, the keys are refused or the storage can't be reached. Lists one picture,
+    /// which credentials that may only upload are not allowed to do; that is logged and is not a failure.
+    /// </summary>
+    public Task CheckAsync(CancellationToken cancellationToken) => ImageStoreFailures.CheckAsync(
+        async limited =>
+        {
+            try
+            {
+                await _s3.ListObjectsV2Async(
+                    new ListObjectsV2Request { BucketName = _options.Bucket, Prefix = _options.KeyPrefix.Trim('/') + "/", MaxKeys = 1 },
+                    limited).ConfigureAwait(false);
+            }
+            catch (AmazonS3Exception error) when (error.ErrorCode == "AccessDenied")
+            {
+                S3ImageStoreLog.NotChecked(_logger);
+            }
+            catch (Exception error) when (!limited.IsCancellationRequested && S3Errors.From(error) is { } problem)
+            {
+                throw problem;
+            }
+        },
+        S3Errors.Unavailable,
+        cancellationToken);
+
     public void Dispose()
     {
         if (_options.Client is null)
         {
             _s3.Dispose();
+        }
+    }
+
+    private async Task<Uri> SignAsync(string key, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return new Uri(await _s3.GetPreSignedURLAsync(new GetPreSignedUrlRequest
+            {
+                BucketName = _options.Bucket,
+                Key = key,
+                Verb = HttpVerb.GET,
+                Protocol = Protocol.HTTPS,
+                // A little under the limit, so a small clock difference can't take it over the 7 days S3 allows.
+                Expires = _time.GetUtcNow().UtcDateTime.AddDays(_options.SignedUrlDays).AddMinutes(-5),
+            }).ConfigureAwait(false));
+        }
+        catch (Exception error) when (!cancellationToken.IsCancellationRequested && S3Errors.From(error) is { } problem)
+        {
+            throw problem;
         }
     }
 
@@ -113,9 +158,20 @@ internal sealed class S3ImageStore : IPushImageStore, IDisposable
             config.RegionEndpoint = RegionEndpoint.GetBySystemName(region);
         }
 
-        return string.IsNullOrWhiteSpace(options.AccessKey)
-            ? new AmazonS3Client(config)
-            : new AmazonS3Client(new BasicAWSCredentials(options.AccessKey.Trim(), options.SecretKey!.Trim()), config);
+        try
+        {
+            return string.IsNullOrWhiteSpace(options.AccessKey)
+                ? new AmazonS3Client(config)
+                : new AmazonS3Client(new BasicAWSCredentials(options.AccessKey.Trim(), options.SecretKey!.Trim()), config);
+        }
+        catch (AmazonClientException) when (region is null && options.ServiceUrl is null)
+        {
+            // Only the SDK knows whether AWS_REGION, a profile or the server gives a region, so the validator can't check it.
+            throw new OptionsValidationException(
+                Options.DefaultName,
+                typeof(S3ImageStoreOptions),
+                [$"{S3ImageStoreOptions.SectionName}:Region is required for Amazon S3, because no usual AWS setting (AWS_REGION, a profile) gives one. For MinIO, R2 or other storage set {S3ImageStoreOptions.SectionName}:ServiceUrl."]);
+        }
     }
 }
 
@@ -127,4 +183,7 @@ internal static partial class S3ImageStoreLog
 
     [LoggerMessage(302, LogLevel.Warning, "S3 picture store: a campaign uses a picture key outside PushCampaigns:Images:S3:KeyPrefix, so its address was not signed and the picture may not show")]
     public static partial void NotOwnKey(ILogger logger);
+
+    [LoggerMessage(303, LogLevel.Information, "S3 picture store: the start-up check could not look into the bucket, because the credentials may not list it (s3:ListBucket). Uploads can still work")]
+    public static partial void NotChecked(ILogger logger);
 }

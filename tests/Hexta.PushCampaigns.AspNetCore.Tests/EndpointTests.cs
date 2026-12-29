@@ -499,6 +499,48 @@ public sealed class ImageTests
         Assert.True(body["bytes"].Number() <= 1024 * 1024);
     }
 
+    [Theory]
+    [InlineData(PushImageStoreErrorReason.Unavailable, HttpStatusCode.ServiceUnavailable)]
+    [InlineData(PushImageStoreErrorReason.StorageNotFound, HttpStatusCode.BadGateway)]
+    [InlineData(PushImageStoreErrorReason.AccessDenied, HttpStatusCode.BadGateway)]
+    [InlineData(PushImageStoreErrorReason.Unknown, HttpStatusCode.BadGateway)]
+    public async Task A_picture_storage_that_fails_gives_a_plain_message_without_its_details(PushImageStoreErrorReason reason, HttpStatusCode status)
+    {
+        await using var app = await StartAsync(more: x => x.Services.AddSingleton<IPushImageStore>(new FailingStore(reason)));
+        var response = await UploadAsync(app, Upload(Png(1024, 512)));
+
+        Assert.Equal(status, response.StatusCode);
+        Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
+        var text = await response.Content.ReadAsStringAsync(Ct);
+        Assert.Contains("The picture storage", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("the-bucket", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Campaigns_can_be_saved_and_read_while_the_picture_storage_fails()
+    {
+        await using var app = await StartAsync(more: x => x.Services.AddSingleton<IPushImageStore>(new FailingStore(PushImageStoreErrorReason.Unavailable)));
+        var response = await app.AdminAsync(HttpMethod.Post, "/campaigns", Campaign(imageKey: "campaigns/a.jpg"));
+
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        var created = await JsonAsync(response);
+        Assert.Equal("campaigns/a.jpg", created["content"]![0]!["imageKey"].Text());
+        Assert.Null(created["content"]![0]!["imageUrl"]);
+        Assert.Equal(HttpStatusCode.OK, (await app.AdminAsync(HttpMethod.Get, "/campaigns/" + created["id"].Text())).StatusCode);
+
+        // A test send needs the picture, so it says what is wrong.
+        app.Audience.Recipients.Add(new PushRecipient("admin-1", null, "en", new Dictionary<string, string?>(), null));
+        await app.MemberAsync("admin-1", HttpMethod.Put, "/devices", new { token = "t-1", platform = "android" });
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, (await app.AdminAsync(HttpMethod.Post, "/campaigns/" + created["id"].Text() + "/test")).StatusCode);
+    }
+
+    private sealed class FailingStore(PushImageStoreErrorReason reason) : IPushImageStore
+    {
+        public Task<string> SaveAsync(PushImageUpload upload, CancellationToken cancellationToken) => throw new PushImageStoreException(reason, "Something about the-bucket.");
+
+        public Task<Uri> GetUrlAsync(string key, CancellationToken cancellationToken) => throw new PushImageStoreException(reason, "Something about the-bucket.");
+    }
+
     [Fact]
     public async Task Campaign_with_picture_keys_shows_their_addresses()
     {

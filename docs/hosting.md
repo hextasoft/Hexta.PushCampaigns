@@ -87,13 +87,14 @@ Settings under `PushCampaigns:Images:S3`:
 | Setting | Default | What it does |
 |---|---|---|
 | `Bucket` | required | The bucket |
-| `Region` | the usual AWS settings | The region of an Amazon S3 bucket |
+| `Region` | the usual AWS settings | The region of an Amazon S3 bucket. Required when AWS_REGION, a profile or the server doesn't give one |
 | `ServiceUrl` | Amazon S3 | The address of MinIO, R2 or other storage |
 | `ForcePathStyle` | `false` | `true` for MinIO |
 | `AccessKey`, `SecretKey` | the usual AWS credentials | Set both or neither. Keep `SecretKey` in a secret store or an environment variable |
 | `PublicBaseUrl` | none | The bucket's public https address. Without it, the bucket stays private and each send gets a signed address |
 | `KeyPrefix` | `push-campaigns` | The picture folder. Only pictures in it get signed addresses |
 | `SignedUrlDays` | 7 | How long a signed address works, 1 to 7 |
+| `CheckOnStart` | `false` | `true` stops the application at start-up when the bucket doesn't exist, the keys are refused or the storage can't be reached |
 
 - **Permissions:** `s3:PutObject` on the picture folder, and `s3:GetObject` for signed addresses.
 - **IAM roles:** signed addresses stop working when the role's temporary credentials end, so set `PublicBaseUrl`. The
@@ -122,6 +123,7 @@ builder.Services.AddPushCampaigns()
 | `PublicBaseUrl` | none | The container's public https address. Without it, the container stays private and each send gets a signed address (SAS) |
 | `KeyPrefix` | `push-campaigns` | The picture folder. Only pictures in it get signed addresses |
 | `SignedUrlDays` | 7 | How long a signed address works, 1 to 7 |
+| `CheckOnStart` | `false` | `true` stops the application at start-up when the container doesn't exist, the credentials are refused or the storage can't be reached |
 
 **With a managed identity** (no stored key), add the `Azure.Identity` package and pass your own client:
 
@@ -132,6 +134,27 @@ builder.Services.AddPushCampaigns()
 
 Give the identity the roles **Storage Blob Data Contributor** (on the container) and, for signed addresses, **Storage Blob
 Delegator** (on the storage account).
+
+## When the storage fails
+
+Missing or wrong settings stop the application at start-up with an `OptionsValidationException` that names the setting.
+Everything the storage itself refuses is a `PushImageStoreException`, for S3 and Azure alike:
+
+| `Reason` | Usual cause | Editor's answer |
+|---|---|---|
+| `StorageNotFound` | The bucket or container doesn't exist, or its name is wrong | 502 |
+| `AccessDenied` | Wrong or ended keys, missing permissions, a firewall, a wrong server clock | 502 |
+| `Unavailable` | No connection, a wrong address, an outage | 503 |
+| `Unknown` | Anything else, such as a wrong region. See the message and `ErrorCode` | 502 |
+
+- **Where to look:** log event 220 (error) says what to correct. The editor shows only a plain message.
+- **Campaigns stay usable.** While the storage fails, campaigns can still be saved and read; an address that can't be made
+  is left out (log event 221).
+- **A campaign that is due** and can't get its picture address is not sent without the picture. It is tried again on a
+  later run (log event 203). This can only happen with a managed identity, an IAM role or a store of your own; other
+  addresses are made without asking anyone.
+- **`CheckOnStart`** lists one picture (S3) or reads the container's properties (Azure). Credentials that may only upload
+  can't do that; the check then logs event 303 or 402 and the application starts.
 
 ## Moving from the examples in 0.9.3 and earlier
 
