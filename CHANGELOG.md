@@ -3,7 +3,7 @@
 Changes to the .NET packages (`Hexta.PushCampaigns.*`). The Flutter package has its own
 [CHANGELOG](clients/flutter/hexta_push/CHANGELOG.md); the npm packages list theirs in their READMEs.
 
-## Unreleased (0.9.3)
+## 0.9.3
 
 ### Added
 
@@ -23,6 +23,8 @@ Changes to the .NET packages (`Hexta.PushCampaigns.*`). The Flutter package has 
 - Docs: the S3 example now works with Cloudflare R2 (`DisablePayloadSigning`, `DisableDefaultChecksumValidation`).
 - Docs: the README explains pictures: web addresses, how an image store works, and every store you can use. Its links
   now also work on nuget.org.
+
+The Flutter package moves to 0.9.3 with the others and has no changes of its own.
 
 ## 0.9.2
 
