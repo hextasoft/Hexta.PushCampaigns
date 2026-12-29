@@ -5,7 +5,7 @@ without Firebase) as providers.
 
 > **0.9.x.** The packages are on nuget.org and npm. The API may still change before 1.0.
 
-**Going to production?** Read [Going to production](docs/hosting.md): the secret key, push keys, and where campaign
+**Going to production?** Read [Going to production](https://github.com/hextasoft/Hexta.PushCampaigns/blob/main/docs/hosting.md): the secret key, push keys, and where campaign
 pictures are stored (a server folder, S3, MinIO, Cloudflare R2 or Azure Blob).
 
 | Package | What it is |
@@ -14,17 +14,17 @@ pictures are stored (a server folder, S3, MinIO, Cloudflare R2 or Azure Blob).
 | `Hexta.PushCampaigns.Firebase` | The Firebase Cloud Messaging provider, built on the official Firebase Admin SDK |
 | `Hexta.PushCampaigns.Campaigns` | Push campaigns driven by configuration: any language, personalisation, audiences, scheduling with quiet hours on each person's clock, weekly caps, opt-out, test sends, delivery reports |
 | `Hexta.PushCampaigns.EntityFrameworkCore` | Keeps campaigns, devices, preferences and results in your own database through your own DbContext |
-| `Hexta.PushCampaigns.AspNetCore` | Minimal-API endpoints for the campaign editor, apps and browsers ([HTTP API](docs/http-api.md)), and a background sender |
+| `Hexta.PushCampaigns.AspNetCore` | Minimal-API endpoints for the campaign editor, apps and browsers ([HTTP API](https://github.com/hextasoft/Hexta.PushCampaigns/blob/main/docs/http-api.md)), and a background sender |
 | `Hexta.PushCampaigns.Images.SkiaSharp` | Optional: resizes uploaded campaign pictures to 1024 × 512 JPEG |
 | `Hexta.PushCampaigns.WebPush` | The Web Push provider for browsers (VAPID, RFC 8030/8291/8292), built on the .NET base class library with no third-party dependency |
-| `hexta_push` (Flutter, git) | The phone side: channels, light and dark big pictures, tap to link, "delivered" and "opened" reports, registration ([clients/flutter/hexta_push](clients/flutter/hexta_push/README.md)) |
-| `@hexta/push-campaigns-core` (npm) | Framework-free TypeScript for web clients: the HTTP shapes, a fetch client, the editor and report rules, picture planning and cropping, labels, and a browser Web Push subscribe helper ([clients/core](clients/core/README.md)) |
-| `@hexta/push-campaigns` (npm, Angular) | The campaign pages for Angular: list, editor, delivery report ([clients/angular](clients/angular/projects/push-campaigns/README.md)) |
-| `@hexta/push-campaigns-react` (npm, React) | The same pages for React 18 and 19, router-agnostic, with hooks ([clients/react](clients/react/README.md)) |
+| `hexta_push` (Flutter, git) | The phone side: channels, light and dark big pictures, tap to link, "delivered" and "opened" reports, registration ([clients/flutter/hexta_push](https://github.com/hextasoft/Hexta.PushCampaigns/blob/main/clients/flutter/hexta_push/README.md)) |
+| `@hexta/push-campaigns-core` (npm) | Framework-free TypeScript for web clients: the HTTP shapes, a fetch client, the editor and report rules, picture planning and cropping, labels, and a browser Web Push subscribe helper ([clients/core](https://github.com/hextasoft/Hexta.PushCampaigns/blob/main/clients/core/README.md)) |
+| `@hexta/push-campaigns` (npm, Angular) | The campaign pages for Angular: list, editor, delivery report ([clients/angular](https://github.com/hextasoft/Hexta.PushCampaigns/blob/main/clients/angular/projects/push-campaigns/README.md)) |
+| `@hexta/push-campaigns-react` (npm, React) | The same pages for React 18 and 19, router-agnostic, with hooks ([clients/react](https://github.com/hextasoft/Hexta.PushCampaigns/blob/main/clients/react/README.md)) |
 
 Target frameworks: .NET 8, .NET 10 and .NET 11.
 
-## Planned usage
+## Usage
 
 ```csharp
 builder.Services.AddPushCampaigns()
@@ -45,7 +45,7 @@ var token = new WebPushSubscription(endpoint, p256dh, auth).ToToken();
 var result = await push.SendAsync(PushNotification.ToDevice(token, title: "Order ready", body: "Your order #1042 is packed"), cancellationToken);
 ```
 
-Samples: [Firebase](samples/Hexta.PushCampaigns.Sample.MinimalApi), [Web Push](samples/Hexta.PushCampaigns.Sample.WebPush).
+Samples: [Firebase](https://github.com/hextasoft/Hexta.PushCampaigns/tree/main/samples/Hexta.PushCampaigns.Sample.MinimalApi), [Web Push](https://github.com/hextasoft/Hexta.PushCampaigns/tree/main/samples/Hexta.PushCampaigns.Sample.WebPush).
 
 ## Web Push keys
 
@@ -66,11 +66,11 @@ Web Push signs every request with a VAPID key pair (`PushCampaigns:WebPush:Publi
 
 ## Documentation
 
-- [Going to production](docs/hosting.md)
-- [Architecture](docs/architecture.md)
-- [Public API design](docs/api-design.md)
-- [Campaigns design](docs/campaigns-design.md) and [HTTP API](docs/http-api.md)
-- [Architecture decision records](docs/adr/)
+- [Going to production](https://github.com/hextasoft/Hexta.PushCampaigns/blob/main/docs/hosting.md)
+- [Architecture](https://github.com/hextasoft/Hexta.PushCampaigns/blob/main/docs/architecture.md)
+- [Public API design](https://github.com/hextasoft/Hexta.PushCampaigns/blob/main/docs/api-design.md)
+- [Campaigns design](https://github.com/hextasoft/Hexta.PushCampaigns/blob/main/docs/campaigns-design.md) and [HTTP API](https://github.com/hextasoft/Hexta.PushCampaigns/blob/main/docs/http-api.md)
+- [Architecture decision records](https://github.com/hextasoft/Hexta.PushCampaigns/tree/main/docs/adr)
 
 ## Campaigns
 
@@ -82,6 +82,10 @@ builder.Services.AddPushCampaigns()
     .AddEntityFrameworkStore<MyDbContext>()          // modelBuilder.ApplyPushCampaigns() + a migration in your project
     .AddCampaignEndpoints<MyCallerResolver>()
     .AddCampaignDispatcherService();
+    // Optional, in the same chain:
+    // .AddWebPush(builder.Configuration.GetSection("PushCampaigns:WebPush"))   // browsers, without Firebase
+    // .AddImageStore<MyImageStore>()                                           // picture uploads, see "Pictures"
+    // .AddSkiaSharpImageProcessor()                                            // resizes uploaded pictures
 
 app.MapPushCampaigns("/api/push");
 ```
@@ -106,6 +110,69 @@ device. To copy devices from an older table of your own, use `IPushAudienceRegis
 tokens it doesn't know and never brings back a device the push service said is gone. Browser pushes carry the page to
 open in `data.url` (set `LinkBaseUrl` to get absolute addresses).
 
+### Pictures
+
+There are two ways to give a campaign a picture:
+
+- **A web address.** Set `imageUrl` (and `imageUrlDark` for dark mode) to any public `https` address: Cloudflare, MinIO,
+  Azure Blob, AWS S3, a CDN or your website. It is sent as it is, and you need no image store.
+- **An upload from the campaign editor.** This needs an image store: the place where uploaded pictures are kept.
+
+**How an image store works**
+
+1. An editor uploads a picture (`POST /images`). The server checks its type and size, and resizes it if
+   `AddSkiaSharpImageProcessor()` is registered.
+2. The store's `SaveAsync` keeps the file and returns a **key**, such as `campaigns/2026/12/9f0c….jpg`. The campaign
+   remembers the key, not an address.
+3. When the campaign is sent, the store's `GetUrlAsync` turns the key into an `https` address, which goes into the push.
+   Signed addresses are therefore made fresh for every send.
+4. The phone or browser downloads the picture from that address itself, **without signing in**. If it can't, the push
+   arrives without the picture.
+
+**Choose a store**
+
+| Where pictures are kept | Register | Included? | How phones reach the picture |
+|---|---|---|---|
+| A folder on your server | `.AddLocalFolderImageStore(folder, publicBaseUrl)` | Yes | Your application or web server serves the folder at `publicBaseUrl`. Several servers need a shared disk |
+| Amazon S3, MinIO, Cloudflare R2 | `.AddImageStore<S3PushImageStore>()` | [Example to copy](https://github.com/hextasoft/Hexta.PushCampaigns/blob/main/docs/hosting.md#example-s3-minio-r2) | A public folder or CDN, or a signed address (7 days) |
+| Azure Blob Storage | `.AddImageStore<AzureBlobPushImageStore>()` | [Example to copy](https://github.com/hextasoft/Hexta.PushCampaigns/blob/main/docs/hosting.md#example-azure-blob-storage) | A public container or CDN, or a signed address (SAS, 7 days) |
+| Anything else (Google Cloud Storage, a database, …) | `.AddImageStore<MyImageStore>()` | You write it | The `https` address your `GetUrlAsync` returns |
+| Memory | `.AddInMemoryImageStore(baseUrl)` | Yes | They can't: for tests only, and lost on restart |
+
+A folder on your server:
+
+```csharp
+builder.Services.AddPushCampaigns()
+    // ... the lines above ...
+    .AddLocalFolderImageStore("/var/app/push-pictures", new Uri("https://example.com/push-pictures/"));
+
+app.UseStaticFiles(new StaticFileOptions // the package saves the files; your application serves them
+{
+    FileProvider = new PhysicalFileProvider("/var/app/push-pictures"),
+    RequestPath = "/push-pictures",
+});
+```
+
+Your own store is a class with two methods:
+
+```csharp
+public sealed class MyImageStore : IPushImageStore
+{
+    // Keep upload.Content with upload.ContentType, and return a new unique key.
+    public Task<string> SaveAsync(PushImageUpload upload, CancellationToken cancellationToken) => ...;
+
+    // Turn the key into the https address phones download from.
+    public Task<Uri> GetUrlAsync(string key, CancellationToken cancellationToken) => ...;
+}
+```
+
+- **One store at a time.** If you register several, the last one is used. Before you change stores, copy the pictures to
+  the new one under the same keys, or campaigns that still use them lose their pictures.
+- **Without a store**, `POST /images` answers 501 and web addresses still work.
+- **Pictures are never deleted** by the package.
+
+Bucket access, firewalls and signed addresses: [Going to production](https://github.com/hextasoft/Hexta.PushCampaigns/blob/main/docs/hosting.md#pictures-pick-your-storage).
+
 ### Pictures on Linux
 
 `Hexta.PushCampaigns.Images.SkiaSharp` uses SkiaSharp (MIT). Its native library comes in a separate package: on Linux
@@ -122,14 +189,14 @@ dotnet test
 dotnet test --project tests/Hexta.PushCampaigns.Tests -f net10.0 -- --coverage --coverage-output-format cobertura
 ```
 
-The SDK version is pinned in `global.json` (see [ADR 0007](docs/adr/0007-sdk-and-ci-toolchain.md)).
+The SDK version is pinned in `global.json` (see [ADR 0007](https://github.com/hextasoft/Hexta.PushCampaigns/blob/main/docs/adr/0007-sdk-and-ci-toolchain.md)).
 
 ## Support
 
 Questions and bug reports: open an issue on GitHub, or email support@hextasoft.com.
-Contributing: see [CONTRIBUTING.md](CONTRIBUTING.md); every change updates the wiki and docs too.
+Contributing: see [CONTRIBUTING.md](https://github.com/hextasoft/Hexta.PushCampaigns/blob/main/CONTRIBUTING.md); every change updates the wiki and docs too.
 Please report security problems privately to the same address, not in a public issue.
 
 ## Licence
 
-[MIT](LICENSE). Copyright (c) 2026 HextaSoft Digital Solutions.
+[MIT](https://github.com/hextasoft/Hexta.PushCampaigns/blob/main/LICENSE). Copyright (c) 2026 HextaSoft Digital Solutions.

@@ -188,10 +188,28 @@ public sealed class WorldTests
         var english = harness.Push.To("english-Android-0").Data;
         Assert.Equal(("https://cdn.example.com/light-en", "https://cdn.example.com/dark-en"), (english[CampaignDataKeys.Image], english[CampaignDataKeys.ImageDark]));
         var tamil = harness.Push.To("tamil-Android-0").Data;
-        Assert.Equal(("https://cdn.example.com/light-ta", "https://cdn.example.com/light-ta"), (tamil[CampaignDataKeys.Image], tamil[CampaignDataKeys.ImageDark]));
+        Assert.Equal("https://cdn.example.com/light-ta", tamil[CampaignDataKeys.Image]);
+        Assert.False(tamil.ContainsKey(CampaignDataKeys.ImageDark)); // apps show the light one, and the push stays small
         var hindi = harness.Push.To("hindi-Android-0").Data;
         Assert.Equal("https://cdn.example.com/light-en", hindi[CampaignDataKeys.Image]);
         Assert.Equal(3, images.Asked);
+    }
+
+    [Theory]
+    [InlineData("https://pub-0123456789abcdef.r2.dev/offers/diwali.png")]
+    [InlineData("https://minio.example.com:9000/push/diwali.png?X-Amz-Credential=key%2F20261229%2Fus-east-1%2Fs3%2Faws4_request&X-Amz-Signature=ab12")]
+    [InlineData("https://example.blob.core.windows.net/push/diwali.png?sv=2025-01-05&se=2027-01-05T00%3A00%3A00Z&sig=a%2Bb%2Fc%3D")]
+    [InlineData("https://example.s3.ap-south-1.amazonaws.com/push/diwali%20offer.png")]
+    public async Task Any_https_picture_address_goes_out_unchanged_without_a_store(string address)
+    {
+        var harness = new Harness();
+        await harness.AddAsync("u1", devices: [PushDeviceKind.Android, PushDeviceKind.Ios, PushDeviceKind.Browser]);
+        await harness.ScheduleNowAsync(Platform, contents: [new CampaignContent("en", "T", "Body text", new Uri(address))]);
+
+        await harness.Dispatcher.DispatchDueAsync(Ct);
+
+        Assert.Equal(3, harness.Push.Sent.Count);
+        Assert.All(harness.Push.Sent, x => Assert.Equal(address, x.Data[CampaignDataKeys.Image]));
     }
 
     [Fact]

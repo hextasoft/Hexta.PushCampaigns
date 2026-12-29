@@ -1,7 +1,10 @@
 <div class="nip" role="group" [attr.aria-labelledby]="id + '-label'">
   <span class="hpc-label" [id]="id + '-label'">{{ settings.labels.imageLabel }}</span>
   <span class="hpc-hint" [id]="id + '-hint'">{{ hint() }}</span>
-  <span class="hpc-hint">{{ autoNote() }}</span>
+  @if (canUpload()) {
+    <span class="hpc-hint">{{ autoNote() }}</span>
+  }
+  <span class="hpc-hint" [id]="id + '-address-hint'">{{ settings.labels.imageAddressHint }}</span>
 
   <div class="grid">
     @for (theme of themes; track theme) {
@@ -17,35 +20,68 @@
             [src]="urlFor(theme)"
             [alt]="(alt() || settings.labels.imageAlt) + ' (' + slotName(theme) + ')'"
             [attr.data-testid]="'thumb-' + theme"
+            (error)="setBroken(theme, urlFor(theme))"
+            (load)="setBroken(theme, null)"
           />
+          @if (broken()[theme] === urlFor(theme)) {
+            <span class="hpc-error" role="status">{{ settings.labels.imageNotLoaded }}</span>
+          }
         }
         <div class="row">
-          <input
-            #file
-            class="hpc-sr-only"
-            type="file"
-            [attr.name]="id + '-' + theme"
-            [accept]="accept()"
-            tabindex="-1"
-            aria-hidden="true"
-            (change)="picked(theme, $any($event.target))"
-          />
-          <button
-            type="button"
-            class="hpc-btn hpc-btn--sm"
-            [disabled]="disabled() || uploading() !== null || cropTheme() === theme"
-            [attr.aria-label]="settings.text('imageChooseSlot', { slot: slotName(theme) })"
-            [attr.aria-describedby]="id + '-hint'"
-            [attr.aria-busy]="uploading() === theme || null"
-            (click)="file.click()"
-          >
-            {{ uploading() === theme ? settings.labels.imageUploading : urlFor(theme) ? settings.labels.imageReplace : settings.labels.imageChoose }}
-          </button>
+          @if (canUpload()) {
+            <input
+              #file
+              class="hpc-sr-only"
+              type="file"
+              [attr.name]="id + '-' + theme"
+              [accept]="accept()"
+              tabindex="-1"
+              aria-hidden="true"
+              (change)="picked(theme, $any($event.target))"
+            />
+            <button
+              type="button"
+              class="hpc-btn hpc-btn--sm"
+              [disabled]="disabled() || uploading() !== null || cropTheme() === theme"
+              [attr.aria-label]="settings.text('imageChooseSlot', { slot: slotName(theme) })"
+              [attr.aria-describedby]="id + '-hint'"
+              [attr.aria-busy]="uploading() === theme || null"
+              (click)="file.click()"
+            >
+              {{ uploading() === theme ? settings.labels.imageUploading : urlFor(theme) ? settings.labels.imageReplace : settings.labels.imageChoose }}
+            </button>
+          }
           @if (urlFor(theme) && uploading() !== theme) {
             <button type="button" class="hpc-btn hpc-btn--sm hpc-btn--ghost" [disabled]="disabled()" (click)="clear(theme)">
               {{ settings.text('imageRemoveSlot', { slot: slotName(theme) }) }}
             </button>
           }
+        </div>
+        <div class="address">
+          <input
+            #address
+            class="hpc-input"
+            type="url"
+            inputmode="url"
+            autocomplete="off"
+            [attr.aria-label]="settings.text('imageAddressSlot', { slot: slotName(theme) })"
+            [attr.aria-describedby]="id + '-address-hint'"
+            [attr.aria-invalid]="invalid() === theme || null"
+            [placeholder]="settings.labels.imageAddressPlaceholder"
+            [disabled]="disabled() || uploading() !== null || cropTheme() === theme"
+            [value]="typed()[theme]"
+            (input)="setTyped(theme, address.value)"
+            (blur)="applyAddress(theme)"
+            (keydown.enter)="$event.preventDefault(); applyAddress(theme)"
+          />
+          <button
+            type="button"
+            class="hpc-btn hpc-btn--sm"
+            [disabled]="disabled() || uploading() !== null || cropTheme() === theme || !typed()[theme].trim()"
+            (click)="applyAddress(theme)"
+          >
+            {{ settings.labels.imageAddressUse }}
+          </button>
         </div>
       </div>
     }

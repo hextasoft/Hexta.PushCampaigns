@@ -3,6 +3,27 @@
 Changes to the .NET packages (`Hexta.PushCampaigns.*`). The Flutter package has its own
 [CHANGELOG](clients/flutter/hexta_push/CHANGELOG.md); the npm packages list theirs in their READMEs.
 
+## Unreleased (0.9.3)
+
+### Added
+
+- **Pictures by web address in the editors** (React and Angular). Each picture slot has a web address field next to the
+  upload, for a picture on any storage or CDN. The server always accepted `imageUrl`, but the pages had no field for it.
+  Without a picture store (`image.upload` false) only the field is shown. A picture that doesn't load says so. New
+  labels: `imageAddress…` and `imageNotLoaded`.
+
+### Changed
+
+- **`imageDark` is sent only when the dark picture is a different one.** Before, the light address was repeated, so a
+  long signed address (S3, MinIO, Azure SAS) could push the message over the 4 KB limit. `hexta_push` and the iPhone
+  extension already fall back to `image`; an app of your own that reads only `imageDark` must do the same.
+
+### Fixed
+
+- Docs: the S3 example now works with Cloudflare R2 (`DisablePayloadSigning`, `DisableDefaultChecksumValidation`).
+- Docs: the README explains pictures: web addresses, how an image store works, and every store you can use. Its links
+  now also work on nuget.org.
+
 ## 0.9.2
 
 ### Fixed

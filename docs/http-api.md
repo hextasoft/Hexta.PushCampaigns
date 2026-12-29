@@ -117,7 +117,7 @@ Campaign:
 
 - `link` is a configured link key or an https address.
 - Pictures: send `imageKey` / `imageKeyDark` from `POST /images` (preferred: the address is made when it goes out, so
-  signed addresses stay fresh), or `imageUrl` / `imageUrlDark` as an https address. Responses fill `imageUrl` from the
+  signed addresses stay fresh), or `imageUrl` / `imageUrlDark` as any https address (Cloudflare, MinIO, Azure Blob, S3, a CDN; used as it is, no picture store needed). Responses fill `imageUrl` from the
   key. Dark falls back to light and back; a language without a picture uses the default language's.
 - `{FirstName}` and other configured words are filled per person by the server; unknown `{Words}` are refused.
 - Operators: multiSelect `in` / `notIn`; choice `eq` with one value; daysAgo `withinDays` / `olderThanDays` with
@@ -211,7 +211,7 @@ spellings.
 ## Push payload (what the engine sends; the apps read it)
 
 Data keys (FCM data message / Web Push JSON): `campaignId`, `title`, `body`, `image` (light; absent without a picture),
-`imageDark`, `link`, `channel` (`offers` by default), `openToken`; `test` = `"1"` on test sends (no `openToken`).
+`imageDark` (only when the dark picture is a different one; else apps show `image`), `link`, `channel` (`offers` by default), `openToken`; `test` = `"1"` on test sends (no `openToken`).
 Browser pushes also carry `url`: the page a tap opens, already resolved (an https link as it is; a link key as
 `LinkBaseUrl` + its path, or the path alone such as `/business/plan` when `LinkBaseUrl` is not set, for the service
 worker to resolve against its own origin), so a service worker needs no list of link keys. `link` keeps the key.

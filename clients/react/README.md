@@ -138,7 +138,7 @@ from `onDirtyChange`. The editor itself warns when the tab is closed with unsave
 | `<CampaignReport>` | `id`, `onNavigate`, `hrefFor?`, `refreshMs?` | The delivery report |
 | `<PushPreview>` | `title`, `body`, `imageUrl`, `imageUrlDark`, `dir`, `lang`, `devices`, `imageNote`, `appLabel`, `theme`, `onThemeChange` | Android, iPhone and browser mock-ups, light or dark |
 | `<AudienceBuilder>` | `config`, `devices`, `onDevicesChange`, `conditions`, `onConditionsChange`, `disabled`, `onCounted` | Devices, conditions and "About N people, M devices" |
-| `<ImagePicker>` | `imageUrl`, `imageUrlDark`, `limits`, `disabled`, `alt`, `onChange(theme, { key, url } \| null)` | Light and dark pictures with upload, scaling and the cropper |
+| `<ImagePicker>` | `imageUrl`, `imageUrlDark`, `limits`, `disabled`, `alt`, `onChange(theme, { key, url } \| null)` | Light and dark pictures with upload, scaling and the cropper, or by web address (`key` is null then). `limits.upload: false` leaves only the address |
 | `<Cropper>` | `file`, `size`, `aspectRatio`, `onChange(area)` | The cropper on its own |
 
 Every page and component must be inside `<PushCampaignsProvider>`.

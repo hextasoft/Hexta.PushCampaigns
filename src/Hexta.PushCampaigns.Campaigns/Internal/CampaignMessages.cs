@@ -116,7 +116,13 @@ internal sealed class CampaignMessages
         if (content.ImageUrl is { } image)
         {
             data[CampaignDataKeys.Image] = image.AbsoluteUri;
-            data[CampaignDataKeys.ImageDark] = (content.DarkImageUrl ?? image).AbsoluteUri;
+
+            // Only a dark picture of its own: apps fall back to "image", and signed addresses can be over 1,000 bytes
+            // of the 4 KB a push may have.
+            if (content.DarkImageUrl is { } dark && dark != image)
+            {
+                data[CampaignDataKeys.ImageDark] = dark.AbsoluteUri;
+            }
         }
 
         // A link key or an https address, always in the data: PushNotification.Link is left empty.

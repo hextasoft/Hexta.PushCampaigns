@@ -18,6 +18,9 @@ picture before your first campaign.
 
 ## Pictures: pick your storage
 
+**Pictures already online?** Then you need no store: give the campaign the picture's https address (`imageUrl`), from
+any storage or CDN. The store below is for uploads from the editor.
+
 | Your storage | What to do |
 |---|---|
 | A folder on your server | `.AddLocalFolderImageStore("/var/app/push-pictures", new Uri("https://example.com/push-pictures/"))` and serve that folder at that address (`app.UseStaticFiles`, nginx, …). Several servers: use a shared disk |
@@ -31,6 +34,11 @@ Then make the pictures reachable, in one of two ways:
   pictures-only Azure container with anonymous *blob* access, or a CDN in front). Keep everything else private.
 - **Signed addresses:** keep the storage private and return a pre-signed URL or SAS from `GetUrlAsync`, valid for
   about 7 days. A new one is made for every send.
+
+- **Signed addresses are long, and a push may only have about 4 KB.** Keep each under about 1,000 characters. Addresses
+  signed with temporary AWS credentials (an IAM role) can be much longer and also stop working when the credentials
+  end, so use a public folder or CDN, or sign with a long-lived key.
+- **Signed R2 addresses** work only on `<account id>.r2.cloudflarestorage.com`, never on a custom domain.
 
 **Behind a firewall, CDN or WAF that only allows listed paths?** Add the picture folder to it. Check with a missing
 picture address: **404** means it gets through, **403** means it is still blocked.
@@ -70,6 +78,8 @@ public sealed class S3PushImageStore(IAmazonS3 s3, S3PushImageOptions options) :
             InputStream = upload.Content,
             ContentType = upload.ContentType,
             AutoCloseStream = false,
+            DisablePayloadSigning = true,            // needed by Cloudflare R2 (https only)
+            DisableDefaultChecksumValidation = true, // needed by Cloudflare R2
         }, cancellationToken);
         return key;
     }

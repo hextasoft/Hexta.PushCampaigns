@@ -529,7 +529,7 @@ public static class CampaignDataKeys
     /// <summary>The picture's https address (light mode; the dark one when only that exists); left out when there is none.</summary>
     public const string Image = "image";
 
-    /// <summary>The picture for dark mode (https); left out when there is no picture. Falls back to the light one.</summary>
+    /// <summary>The picture for dark mode (https); left out when it is the same as <see cref="Image"/>, which apps show then.</summary>
     public const string ImageDark = "imageDark";
 
     /// <summary>

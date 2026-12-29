@@ -1237,7 +1237,7 @@ Phase 7 ([ADR 0014](adr/0014-phase-7-storage-endpoints-and-campaign-rules.md)): 
 device kind and language, sent with `SendBatchAsync` in batches of at most the core's `MaxNotificationsPerBatch`, in
 chunks of `SendChunkSize` recipients. Android: data only, `Priority = High`, `CollapseKey` = campaign id. iPhone:
 title, body, `ImageUrl`, `Apple.MutableContent = true` on every push. Browser: title, body, `ImageUrl`. `Data`
-(`CampaignDataKeys`): `campaignId`, `title`, `body` (personalised), `image` and `imageDark` (when there is a picture),
+(`CampaignDataKeys`): `campaignId`, `title`, `body` (personalised), `image` (when there is a picture), `imageDark` (when it is a different one),
 `link` (a configured key or an https address; `PushNotification.Link` is never set), `channel`, `openToken`; `test` =
 `"1"` on test sends, which carry no `openToken`. A token reported not registered marks the device inactive; lasting
 errors add to its failure count, passing ones don't; a success resets it.
