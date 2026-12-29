@@ -14,7 +14,7 @@ builder.Services.AddPushCampaigns(...)
     .AddEntityFrameworkStore<MyDbContext>()
     .AddCampaignEndpoints<MyCallerResolver>()       // who is calling
     .AddCampaignDispatcherService()                 // optional: sends due campaigns in the background
-    .AddImageStore<MyR2ImageStore>();               // optional: picture upload
+    .AddImageStore<MyImageStore>();                 // optional: picture upload (or AddS3ImageStore, AddAzureBlobImageStore)
 
 app.MapPushCampaigns("/api/push");                                   // sender chosen per request
 app.MapPushCampaigns("/api/admin/push", PushSenderKind.Platform);    // or one mapping per kind of sender

@@ -24,16 +24,16 @@ any storage or CDN. The store below is for uploads from the editor.
 | Your storage | What to do |
 |---|---|
 | A folder on your server | `.AddLocalFolderImageStore("/var/app/push-pictures", new Uri("https://example.com/push-pictures/"))` and serve that folder at that address (`app.UseStaticFiles`, nginx, …). Several servers: use a shared disk |
-| Amazon S3, MinIO, Cloudflare R2, or any S3-compatible storage | Copy the [S3 example](#example-s3-minio-r2) and register it with `.AddImageStore<S3PushImageStore>()` |
-| Azure Blob Storage | Copy the [Azure example](#example-azure-blob-storage) and register it with `.AddImageStore<AzureBlobPushImageStore>()` |
+| Amazon S3, MinIO, Cloudflare R2, or any S3-compatible storage | Add the package `Hexta.PushCampaigns.Images.S3` and call `.AddS3ImageStore(…)`: [how](#example-s3-minio-r2) |
+| Azure Blob Storage | Add the package `Hexta.PushCampaigns.Images.AzureBlob` and call `.AddAzureBlobImageStore(…)`: [how](#example-azure-blob-storage) |
 | Anything else (Google Cloud Storage, a database, …) | Implement `IPushImageStore`: two methods, `SaveAsync` (keep the picture, return a key) and `GetUrlAsync` (key → https address) |
 
 Then make the pictures reachable, in one of two ways:
 
 - **Public folder:** make only the picture folder publicly readable (S3/MinIO bucket policy on that prefix, a
   pictures-only Azure container with anonymous *blob* access, or a CDN in front). Keep everything else private.
-- **Signed addresses:** keep the storage private and return a pre-signed URL or SAS from `GetUrlAsync`, valid for
-  about 7 days. A new one is made for every send.
+- **Signed addresses:** keep the storage private and give each send an address that works for up to 7 days. The S3 and
+  Azure packages do this when `PublicBaseUrl` is not set; a store of your own returns one from `GetUrlAsync`.
 
 - **Signed addresses are long, and a push may only have about 4 KB.** Keep each under about 1,000 characters. Addresses
   signed with temporary AWS credentials (an IAM role) can be much longer and also stop working when the credentials
@@ -52,102 +52,89 @@ picture address: **404** means it gets through, **403** means it is still blocke
 - The `Content-Type` is the picture's type (`upload.ContentType`), not `application/octet-stream`.
 - Keys are unique per upload (a new GUID), at most 200 characters of letters, digits and `/ _ - .`
   (`PushImageKeys.IsValid` checks). Never build them from campaign text.
+- **Sign only your own keys.** Keys come back from the campaign editor, so a store that signs any key could give out a
+  link to another private file. Check that the key starts with your picture folder (the S3 and Azure packages do).
 - Pictures are kept as long as campaigns use them. The package never deletes them.
 
 ## Example: S3, MinIO, R2
 
-With the `AWSSDK.S3` package.
+From version 0.10.0. The bucket must exist already.
 
-```csharp
-using Amazon.S3;
-using Amazon.S3.Model;
-using Hexta.PushCampaigns.Campaigns;
-
-public sealed record S3PushImageOptions(string Bucket, Uri? PublicBaseUrl); // PublicBaseUrl: https, ends with "/"
-
-public sealed class S3PushImageStore(IAmazonS3 s3, S3PushImageOptions options) : IPushImageStore
-{
-    public async Task<string> SaveAsync(PushImageUpload upload, CancellationToken cancellationToken)
-    {
-        var now = DateTime.UtcNow;
-        var key = $"push-campaigns/{now:yyyy}/{now:MM}/{Guid.NewGuid():N}{upload.Extension}";
-        await s3.PutObjectAsync(new PutObjectRequest
-        {
-            BucketName = options.Bucket,
-            Key = key,
-            InputStream = upload.Content,
-            ContentType = upload.ContentType,
-            AutoCloseStream = false,
-            DisablePayloadSigning = true,            // needed by Cloudflare R2 (https only)
-            DisableDefaultChecksumValidation = true, // needed by Cloudflare R2
-        }, cancellationToken);
-        return key;
-    }
-
-    public Task<Uri> GetUrlAsync(string key, CancellationToken cancellationToken)
-    {
-        if (options.PublicBaseUrl is { } publicBaseUrl)
-        {
-            return Task.FromResult(new Uri(publicBaseUrl, key)); // public folder or CDN
-        }
-
-        var url = s3.GetPreSignedURL(new GetPreSignedUrlRequest // private bucket: signed for 7 days (the S3 maximum)
-        {
-            BucketName = options.Bucket,
-            Key = key,
-            Verb = HttpVerb.GET,
-            Expires = DateTime.UtcNow.AddDays(7),
-        });
-        return Task.FromResult(new Uri(url));
-    }
-}
+```bash
+dotnet add package Hexta.PushCampaigns.Images.S3
 ```
 
-Register the client for your storage:
-
 ```csharp
-// Amazon S3: credentials and region from the usual AWS settings
-builder.Services.AddSingleton<IAmazonS3>(new AmazonS3Client());
+builder.Services.AddPushCampaigns()
+    // ...
+    .AddS3ImageStore(builder.Configuration.GetSection("PushCampaigns:Images:S3"));
+```
+
+Settings under `PushCampaigns:Images:S3`:
+
+```jsonc
+// Amazon S3. Without AccessKey and SecretKey, the usual AWS credentials are used (environment, profile, IAM role)
+{ "Bucket": "my-bucket", "Region": "ap-south-1", "PublicBaseUrl": "https://cdn.example.com/" }
 
 // MinIO
-builder.Services.AddSingleton<IAmazonS3>(new AmazonS3Client(accessKey, secretKey,
-    new AmazonS3Config { ServiceURL = "https://minio.example.com", ForcePathStyle = true }));
+{ "Bucket": "my-bucket", "ServiceUrl": "https://minio.example.com", "ForcePathStyle": true, "AccessKey": "…", "SecretKey": "…" }
 
 // Cloudflare R2
-builder.Services.AddSingleton<IAmazonS3>(new AmazonS3Client(accessKey, secretKey,
-    new AmazonS3Config { ServiceURL = "https://<account id>.r2.cloudflarestorage.com" }));
-
-builder.Services.AddSingleton(new S3PushImageOptions("my-bucket", new Uri("https://cdn.example.com/")));
+{ "Bucket": "my-bucket", "ServiceUrl": "https://<account id>.r2.cloudflarestorage.com", "AccessKey": "…", "SecretKey": "…",
+  "PublicBaseUrl": "https://pictures.example.com/" }
 ```
+
+| Setting | Default | What it does |
+|---|---|---|
+| `Bucket` | required | The bucket |
+| `Region` | the usual AWS settings | The region of an Amazon S3 bucket |
+| `ServiceUrl` | Amazon S3 | The address of MinIO, R2 or other storage |
+| `ForcePathStyle` | `false` | `true` for MinIO |
+| `AccessKey`, `SecretKey` | the usual AWS credentials | Set both or neither. Keep `SecretKey` in a secret store or an environment variable |
+| `PublicBaseUrl` | none | The bucket's public https address. Without it, the bucket stays private and each send gets a signed address |
+| `KeyPrefix` | `push-campaigns` | The picture folder. Only pictures in it get signed addresses |
+| `SignedUrlDays` | 7 | How long a signed address works, 1 to 7 |
+
+- **Permissions:** `s3:PutObject` on the picture folder, and `s3:GetObject` for signed addresses.
+- **IAM roles:** signed addresses stop working when the role's temporary credentials end, so set `PublicBaseUrl`. The
+  package logs a warning.
+- **MinIO on a private network** may use an `http` `ServiceUrl` if `PublicBaseUrl` is https.
+- **Your own client:** `.AddS3ImageStore(x => { x.Bucket = "my-bucket"; x.Client = myClient; })`.
 
 ## Example: Azure Blob Storage
 
-With the `Azure.Storage.Blobs` package and a container used only for campaign pictures.
+From version 0.10.0. The container must exist already.
 
-```csharp
-using Azure.Storage.Blobs;
-using Azure.Storage.Blobs.Models;
-using Azure.Storage.Sas;
-using Hexta.PushCampaigns.Campaigns;
-
-public sealed class AzureBlobPushImageStore(BlobContainerClient container) : IPushImageStore
-{
-    public async Task<string> SaveAsync(PushImageUpload upload, CancellationToken cancellationToken)
-    {
-        var now = DateTime.UtcNow;
-        var key = $"push-campaigns/{now:yyyy}/{now:MM}/{Guid.NewGuid():N}{upload.Extension}";
-        await container.GetBlobClient(key).UploadAsync(upload.Content, new BlobUploadOptions
-        {
-            HttpHeaders = new BlobHttpHeaders { ContentType = upload.ContentType },
-        }, cancellationToken);
-        return key;
-    }
-
-    // Anonymous blob read on the container: return container.GetBlobClient(key).Uri instead.
-    // Private container (client made with the account key): a read-only SAS for 7 days.
-    public Task<Uri> GetUrlAsync(string key, CancellationToken cancellationToken) =>
-        Task.FromResult(container.GetBlobClient(key).GenerateSasUri(BlobSasPermissions.Read, DateTimeOffset.UtcNow.AddDays(7)));
-}
+```bash
+dotnet add package Hexta.PushCampaigns.Images.AzureBlob
 ```
 
-These examples are starting points, not part of the package. Add retries and logging as your application needs.
+```csharp
+builder.Services.AddPushCampaigns()
+    // ...
+    .AddAzureBlobImageStore(builder.Configuration.GetSection("PushCampaigns:Images:AzureBlob"));
+```
+
+| Setting under `PushCampaigns:Images:AzureBlob` | Default | What it does |
+|---|---|---|
+| `ConnectionString` | required | The storage account's connection string, with its account key. Keep it in a secret store or an environment variable |
+| `Container` | required | The container |
+| `PublicBaseUrl` | none | The container's public https address. Without it, the container stays private and each send gets a signed address (SAS) |
+| `KeyPrefix` | `push-campaigns` | The picture folder. Only pictures in it get signed addresses |
+| `SignedUrlDays` | 7 | How long a signed address works, 1 to 7 |
+
+**With a managed identity** (no stored key), add the `Azure.Identity` package and pass your own client:
+
+```csharp
+.AddAzureBlobImageStore(x => x.ContainerClient = new BlobContainerClient(
+    new Uri("https://example.blob.core.windows.net/pictures"), new DefaultAzureCredential()))
+```
+
+Give the identity the roles **Storage Blob Data Contributor** (on the container) and, for signed addresses, **Storage Blob
+Delegator** (on the storage account).
+
+## Moving from the examples in 0.9.3 and earlier
+
+Version 0.9.3 had S3 and Azure classes to copy. They keep working. To use a package instead, replace
+`.AddImageStore<…>()` with the line above and delete the class. The picture folder is the same (`push-campaigns/`), so no
+file has to move. If you changed the folder in your copy, set `KeyPrefix` to it.

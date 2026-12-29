@@ -3,8 +3,25 @@
 Changes to the .NET packages (`Hexta.PushCampaigns.*`). The Flutter package has its own
 [CHANGELOG](clients/flutter/hexta_push/CHANGELOG.md); the npm packages list theirs in their READMEs.
 
-## 0.9.3
+## Unreleased (0.10.0)
 
+### Added
+
+- **`Hexta.PushCampaigns.Images.S3`**: keeps uploaded campaign pictures in Amazon S3, MinIO, Cloudflare R2 or other
+  S3-compatible storage. `AddS3ImageStore(configuration)`.
+- **`Hexta.PushCampaigns.Images.AzureBlob`**: the same for Azure Blob Storage, with a connection string or a managed
+  identity. `AddAzureBlobImageStore(configuration)`.
+- Both give phones a public address (`PublicBaseUrl`) or a signed one made fresh for every send, and check their settings
+  at start-up. They replace the classes to copy in the docs, and use the same picture folder.
+
+### Security
+
+- **If you copied the S3 or Azure class from the docs:** without a public address, it signs any key a campaign holds, so
+  someone who can edit campaigns could get a link to another private file in the same bucket or container. Use the new
+  packages, which sign only pictures in their own folder, or add that check to your class. A bucket used only for
+  pictures is not affected.
+
+## 0.9.3
 ### Added
 
 - **Pictures by web address in the editors** (React and Angular). Each picture slot has a web address field next to the

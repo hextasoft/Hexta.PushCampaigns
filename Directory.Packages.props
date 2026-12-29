@@ -10,11 +10,17 @@
     <PackageVersion Include="SkiaSharp" Version="4.153.1" />
     <!-- Tests only: the native library for Linux (CI runs on Ubuntu). Same version as SkiaSharp. -->
     <PackageVersion Include="SkiaSharp.NativeAssets.Linux.NoDependencies" Version="4.153.1" />
+    <!-- Optional picture stores (ADR 0017), one SDK per package. Apache-2.0 and MIT. AWSSDK.S3 stays on the 4.0 line:
+         4.1 brings System.IO.Hashing 11, which warns that it doesn't support net8.0. Applications can use 4.1. -->
+    <PackageVersion Include="AWSSDK.S3" Version="4.0.104.12" />
+    <PackageVersion Include="Azure.Storage.Blobs" Version="12.30.2" />
     <!-- The Web Push provider uses only the base class library for its cryptography (ADR 0012); its HTTP client comes
          from IHttpClientFactory (Microsoft.Extensions.Http, per framework below). -->
 
     <!-- Tests -->
     <PackageVersion Include="xunit.v3" Version="4.0.3" />
+    <!-- MinIO and Azurite in Docker for the picture stores' tests. -->
+    <PackageVersion Include="Testcontainers" Version="4.17.0" />
     <PackageVersion Include="NSubstitute" Version="6.2.0" />
     <PackageVersion Include="Microsoft.Testing.Extensions.CodeCoverage" Version="18.12.0" />
     <!-- Code coverage brings System.Text.Json 10.0.10 (GHSA-jhxf-6qff-p2jg) into the net8.0 test builds;

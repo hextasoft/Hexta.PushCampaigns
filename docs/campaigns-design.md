@@ -29,6 +29,7 @@ A product may turn either off in configuration.
 | `Hexta.PushCampaigns.EntityFrameworkCore` | storage for the engine in the product's own database: its tables added to the product's DbContext (configurable schema and table prefix); the product adds migrations in its own project, as EF Core requires | Campaigns, EF Core |
 | `Hexta.PushCampaigns.AspNetCore` | minimal-API endpoints (admin and tenant campaign pages, audience count, test send, delivery report and CSV, picture upload, open and delivery receipts, device and preference registration) with authorization policy names from configuration; background dispatcher | Campaigns, ASP.NET Core |
 | `Hexta.PushCampaigns.Images.SkiaSharp` | optional server-side picture processing (upright, 1024 × 512, JPEG within 1 MB) | Campaigns, SkiaSharp (MIT) |
+| `Hexta.PushCampaigns.Images.S3`, `Hexta.PushCampaigns.Images.AzureBlob` | optional picture stores for uploads ([ADR 0017](adr/0017-picture-store-packages.md)) | Campaigns and the storage's SDK |
 | `@hexta/push-campaigns` (npm) | **new**: Angular pages for the admin and tenant campaign editors, themed by CSS variables | Angular |
 | `hexta_push` (Flutter, git) | **new**: channels ("Offers and tips"), big picture, tap → link, "opened" report, iOS Notification Service Extension | Flutter |
 

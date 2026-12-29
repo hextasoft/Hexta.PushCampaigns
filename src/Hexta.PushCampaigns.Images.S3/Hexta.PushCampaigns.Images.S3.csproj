@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFrameworks>$(LibraryTargetFrameworks)</TargetFrameworks>
+    <RootNamespace>Hexta.PushCampaigns.Images.S3</RootNamespace>
+    <IsPackable>true</IsPackable>
+    <PackageTags>$(PackageTags);images;s3;minio;cloudflare-r2</PackageTags>
+    <Description>Keeps pictures uploaded for Hexta.PushCampaigns campaigns in Amazon S3, MinIO, Cloudflare R2 or other S3-compatible storage. Phones get a public (CDN) address, or a signed one made fresh for every send.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Hexta.PushCampaigns.Campaigns\Hexta.PushCampaigns.Campaigns.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="AWSSDK.S3" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\Shared\ImageStoreRules.cs" Link="Internal\ImageStoreRules.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Hexta.PushCampaigns.Images.S3.Tests" />
+  </ItemGroup>
+
+</Project>
