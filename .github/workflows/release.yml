@@ -20,7 +20,7 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - id: version
         name: Tag, .NET and npm versions agree
         run: |
@@ -47,8 +47,8 @@ jobs:
       CI: true
       DOTNET_NOLOGO: true
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: |
             8.0.x
@@ -73,7 +73,7 @@ jobs:
         run: dotnet nuget push "artifacts/nuget/*.nupkg" --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate
         env:
           NUGET_API_KEY: ${{ steps.nuget-login.outputs.NUGET_API_KEY }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: nuget
           path: artifacts/nuget
@@ -87,8 +87,8 @@ jobs:
       contents: read
       id-token: write   # npm Trusted Publishing and provenance (the package page links back to this build)
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
       - name: Core and React
@@ -128,7 +128,7 @@ jobs:
     permissions:
       contents: write   # creates the release; it publishes no package, so it needs no approval of its own
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Create it from the changelog
         # A release that is already there is kept, so a run can be run again.
         env:
