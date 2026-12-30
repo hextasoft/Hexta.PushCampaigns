@@ -273,15 +273,15 @@ with the server's mount; the choice is kept for the browser tab:
 
 ## Changes
 
-- **Unreleased**: `providePushCampaigns()` works in a lazy route's `providers` as well as the application's. The
+- **0.9.0**: `providePushCampaigns()` works in a lazy route's `providers` as well as the application's. The
   services are now provided by `providePushCampaigns()` rather than in the root injector (`providedIn: 'root'` is
   kept only to explain what is missing when it is not configured). Products that inject `PushCampaignsApi`,
   `PushConfigStore`, `PushConfirmService` or `PushCampaignsSettings` must do so below the injector that has
   `providePushCampaigns()`; with it in the application's providers, nothing changes.
-- **Unreleased**: the picture cropper is built in (`PushCropperComponent`, on the core's crop logic, as in the React
+- **0.9.0**: the picture cropper is built in (`PushCropperComponent`, on the core's crop logic, as in the React
   pages); `ngx-image-cropper` is no longer a peer dependency and can be removed from products that installed it only
   for these pages.
-- **Unreleased**: `providePushCampaigns()` also takes a function that builds the options in the injection context, so a
+- **0.9.0**: `providePushCampaigns()` also takes a function that builds the options in the injection context, so a
   product can use its own services in them without listing the library's services itself.
 
 ## What changed from the earlier version
