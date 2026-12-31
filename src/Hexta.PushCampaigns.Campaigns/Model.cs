@@ -534,7 +534,10 @@ public static class CampaignDataKeys
 
     /// <summary>
     /// Where a tap goes: a configured link key (for example "plan"; the app maps it to its own page) or an https
-    /// address. Left out when the campaign has no link. <see cref="PushNotification.Link"/> is never set.
+    /// address. Left out when the campaign has no link. On browser pushes whose page is a full https address (an
+    /// https link, or a key with <see cref="CampaignOptions.LinkBaseUrl"/> set), the page is the notification's
+    /// <see cref="PushNotification.Link"/> instead, which the providers write here as the full address (and which
+    /// Angular's service worker and Firebase open on a tap). Phones always get the key or address as it is.
     /// </summary>
     public const string Link = "link";
 
@@ -543,7 +546,7 @@ public static class CampaignDataKeys
     /// An https address link as it is; a link key becomes <see cref="CampaignOptions.LinkBaseUrl"/> plus the key's
     /// path (an absolute https address), or the path alone ("/plan") when no base address is configured, which a
     /// service worker resolves against its own origin. Left out when the campaign has no link or the key is no longer
-    /// configured. <see cref="Link"/> still carries the key.
+    /// configured. Service workers should open this address.
     /// </summary>
     public const string Url = "url";
 

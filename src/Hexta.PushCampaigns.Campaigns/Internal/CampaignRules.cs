@@ -10,11 +10,13 @@ internal sealed class CampaignRules
 
     private readonly CampaignOptions _options;
     private readonly LanguageChooser _languages;
+    private readonly Personaliser _personaliser;
 
     public CampaignRules(CampaignOptions options, LanguageChooser languages)
     {
         _options = options;
         _languages = languages;
+        _personaliser = new Personaliser(options);
     }
 
     /// <summary>Throws when this kind of sender is turned off or a tenant sender has no tenant.</summary>
@@ -105,8 +107,8 @@ internal sealed class CampaignRules
                 problems.Add($"There is more than one text in \"{language}\".");
             }
 
-            CheckText(problems, language, "title", content.Title, _options.Text.TitleMax);
-            CheckText(problems, language, "text", content.Body, _options.Text.BodyMax);
+            CheckText(problems, language, "title", content.Title, _options.Text.TitleMax, _personaliser);
+            CheckText(problems, language, "text", content.Body, _options.Text.BodyMax, _personaliser);
 
             foreach (var image in new[] { content.ImageUrl, content.DarkImageUrl })
             {
@@ -354,15 +356,24 @@ internal sealed class CampaignRules
         return false;
     }
 
-    private static void CheckText(List<string> problems, string language, string what, string? text, int max)
+    /// <summary>
+    /// The text as typed must fit, and so must the text a person without the facts gets (each word replaced with its
+    /// fallback for the language). A person's own facts can make it longer: the messages then use the fallbacks, so
+    /// what is sent always fits (<see cref="CampaignMessages"/>).
+    /// </summary>
+    private static void CheckText(List<string> problems, string language, string what, string? text, int max, Personaliser personaliser)
     {
         if (string.IsNullOrWhiteSpace(text))
         {
             problems.Add($"The {what} in \"{language}\" is empty.");
         }
-        else if (new StringInfo(text).LengthInTextElements > max)
+        else if (Personaliser.Length(text) > max)
         {
             problems.Add(string.Create(CultureInfo.InvariantCulture, $"The {what} in \"{language}\" is longer than {max} characters."));
+        }
+        else if (personaliser.Render(text, facts: null, language) is var filled && Personaliser.Length(filled) > max)
+        {
+            problems.Add(string.Create(CultureInfo.InvariantCulture, $"The {what} in \"{language}\" is longer than {max} characters once the personalisation words are filled in (\"{filled}\")."));
         }
     }
 

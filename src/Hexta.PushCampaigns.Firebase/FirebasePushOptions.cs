@@ -34,8 +34,10 @@ public sealed class FirebasePushOptions
     public GoogleCredential? Credential { get; set; }
 
     /// <summary>
-    /// Validate messages with Firebase without delivering them (validate-only sends). For tests and staging: every
-    /// send reports success with a message id, but no device receives anything.
+    /// Validate messages with Firebase without delivering them (validate-only sends). For tests and staging: no device
+    /// receives anything, but Firebase still checks each message, key and token as for a real send. A good message
+    /// reports success with a message id; a refused one gets the same error as a real send, so a token Firebase says
+    /// is not registered is still reported with <c>ShouldRemoveToken</c> (and campaigns mark that device inactive).
     /// </summary>
     public bool DryRun { get; set; }
 

@@ -3,6 +3,7 @@
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <UserSecretsId>hexta-pushcampaigns-sample-campaigns</UserSecretsId>
   </PropertyGroup>
 
   <ItemGroup>

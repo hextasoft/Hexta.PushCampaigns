@@ -3,6 +3,54 @@
 Changes to the .NET packages (`Hexta.PushCampaigns.*`). The Flutter package has its own
 [CHANGELOG](clients/flutter/hexta_push/CHANGELOG.md); the npm packages list theirs in their READMEs.
 
+## Unreleased
+
+Planned as 0.10.2. No public API is removed or changed; one overload is added.
+
+### Fixed
+
+- **A picture store that fails no longer leaves a campaign "sending" for ever.** A due campaign whose picture address
+  can't be made now waits and is tried again about every 5 minutes within `Campaigns:Dispatcher:RetryMinutes` (default
+  60; log event 109). After that, everyone still to receive it is recorded as failed with "The picture could not be
+  prepared" and the store's reason, and the campaign is finished (log event 110). Before, it was tried again at every
+  lease, without end. The store is also no longer asked while everyone is in their quiet hours.
+- **Receipts from many phones behind one address are all counted.** `/delivered` and `/opened` were limited per caller
+  address (`Endpoints:ReceiptsPerMinute`), so a shop's Wi-Fi or a mobile network lost reports. The limit now applies to
+  each open token; refused reports (no token, a forged or overlong one, an unreadable body) still count against the
+  address. Tokens over 1,024 characters are refused before they are checked.
+- **Browser pushes open the right page.** A browser campaign push whose page is a full https address (an https link, or a
+  link key with `LinkBaseUrl` set) now sets the notification's link, so Angular's service worker and Firebase open it on a
+  tap. In those pushes `data.link` is then that address instead of the key; `data.url` is unchanged. The sample service
+  workers (`samples/…Campaigns/wwwroot/sw.js`, `clients/react/demo/public/sw.js`) read `data.url`.
+- **Archived reports show the skipped count.** After `Retention.ResultsDays`, the report showed 0 skipped.
+- **A sender policy the application never added gives 403, not 500.** The message says sending is not set up yet, and log
+  event 230 (endpoints) names the policy and how to add it.
+- **"Send a test to me" reaches a shop owner's customer device.** For tenant senders, the test went only to the editor's
+  devices as one of the application's users; when there is none, it now goes to their devices as the tenant's customer.
+- **Personalised text stays within the limits.** A title or text that fits as typed but not once `{FirstName}` gets its
+  fallback is refused when the campaign is saved, and a long name that would pass the limit gets the fallback word
+  instead ("Hi there") for that person.
+- **`AddPushCampaigns()` reads the "PushCampaigns" section of the application's configuration**, for example
+  `PushCampaigns:DefaultProvider`, which it used to ignore unless the section was passed in. `AddPushCampaigns(configure)`
+  reads it first, then runs the code; `AddPushCampaigns(section)` reads only the section given.
+- **WebP pictures and iPhones.** iPhones can't show WebP in notifications. Without the SkiaSharp processor, a WebP upload
+  is now refused for senders whose campaigns reach iPhones (the platform, by default), and `/config` leaves `image/webp`
+  out of `image.types` for them.
+
+### Added
+
+- **`modelBuilder.ApplyPushCampaigns(this)`** (`ApplyPushCampaigns(ModelBuilder, DbContext)`): table names from the
+  configured `PushCampaigns:Campaigns:Storage`. `ApplyPushCampaigns()` still uses the default names. Changing the names
+  needs a migration.
+- The samples have a `UserSecretsId`, and all three have `Properties/launchSettings.json` (Development), so
+  `dotnet user-secrets` works with `dotnet run`.
+
+### Docs
+
+- Comments and docs corrected: `CampaignOptions.WeeklyCap` (per sender kind), quiet hours in `ScheduleAsync` and
+  `DispatchDueAsync` (per person), `FirebasePushOptions.DryRun` (what Firebase still checks), and the picture key folders
+  (`campaigns/` for the local folder and memory stores, `push-campaigns/` for S3 and Azure Blob).
+
 ## 0.10.1
 
 ### Fixed

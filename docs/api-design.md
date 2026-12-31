@@ -1284,7 +1284,7 @@ Decision record: [ADR 0014](adr/0014-phase-7-storage-endpoints-and-campaign-rule
 
 ```csharp
 protected override void OnModelCreating(ModelBuilder modelBuilder) =>
-    modelBuilder.ApplyPushCampaigns(new StorageOptions { Schema = "push", TablePrefix = "Push" });   // or (CampaignOptions)
+    modelBuilder.ApplyPushCampaigns(this);   // the configured CampaignOptions.Storage (0.10.2); or (StorageOptions) / (CampaignOptions)
 
 services.AddPushCampaigns().AddCampaigns(...).AddEntityFrameworkStore<AppDbContext>();
 ```
@@ -1302,7 +1302,8 @@ devices: unique token hash per scope). The application adds a migration in its o
 - Builder: `AddCampaignEndpoints<TResolver>()`, `AddCampaignDispatcherService()`, `AddImageStore<TStore>()`,
   `AddLocalFolderImageStore(folder, publicBaseUrl)`, `AddInMemoryImageStore(baseUrl)`.
 - `app.MapPushCampaigns(prefix = "/api/push", PushSenderKind? sender = null)` returns the route group.
-- `InMemoryPushImageStore`, `LocalFolderPushImageStore` (keys `campaigns/yyyy/MM/{guid}.ext`, https only).
+- `InMemoryPushImageStore`, `LocalFolderPushImageStore` (keys `campaigns/yyyy/MM/{guid}.ext`, https only; the S3 and
+  Azure Blob stores use `push-campaigns/yyyy/MM/{guid}.ext` through their `KeyPrefix`).
 
 ### `Hexta.PushCampaigns.Images.SkiaSharp`
 

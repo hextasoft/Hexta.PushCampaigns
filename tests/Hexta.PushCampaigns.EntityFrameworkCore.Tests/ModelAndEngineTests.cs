@@ -42,6 +42,39 @@ public sealed class ModelTests
     }
 
     [Fact]
+    public void Names_come_from_the_applications_campaign_options_when_the_context_is_given()
+    {
+        using var connection = new SqliteConnection("DataSource=:memory:");
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddDbContext<ConfiguredDb>(x => x.UseSqlite(connection));
+        services.AddPushCampaigns()
+            .AddCampaigns(x =>
+            {
+                x.Storage.Schema = "shop";
+                x.Storage.TablePrefix = "Offers";
+            });
+        services.PostConfigure<CampaignOptions>(x => x.Storage.TablePrefix += "Push");
+        using var provider = services.BuildServiceProvider();
+        using var scope = provider.CreateScope();
+
+        var db = scope.ServiceProvider.GetRequiredService<ConfiguredDb>();
+        var campaigns = db.Model.FindEntityType(typeof(CampaignRow))!;
+
+        // Read without validating the other options (no open token key here), as "dotnet ef" does.
+        Assert.Equal(("shop", "OffersPushCampaigns"), (campaigns.GetSchema(), campaigns.GetTableName()));
+    }
+
+    [Fact]
+    public void A_context_made_without_the_applications_services_gets_the_default_names()
+    {
+        using var connection = new SqliteConnection("DataSource=:memory:");
+        using var db = new ConfiguredWithoutServicesDb(new DbContextOptionsBuilder<ConfiguredWithoutServicesDb>().UseSqlite(connection).Options);
+        var campaigns = db.Model.FindEntityType(typeof(CampaignRow))!;
+        Assert.Equal(("push", "PushCampaigns"), (campaigns.GetSchema(), campaigns.GetTableName()));
+    }
+
+    [Fact]
     public void Indexes_cover_the_weekly_cap_due_campaigns_and_device_tokens()
     {
         using var database = new SqliteDatabase();

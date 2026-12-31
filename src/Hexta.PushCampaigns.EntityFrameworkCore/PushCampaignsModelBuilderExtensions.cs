@@ -1,6 +1,9 @@
 using Hexta.PushCampaigns.Campaigns;
 using Hexta.PushCampaigns.EntityFrameworkCore.Storage;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 
 namespace Hexta.PushCampaigns.EntityFrameworkCore;
 
@@ -11,9 +14,10 @@ namespace Hexta.PushCampaigns.EntityFrameworkCore;
 /// protected override void OnModelCreating(ModelBuilder modelBuilder)
 /// {
 ///     base.OnModelCreating(modelBuilder);
-///     modelBuilder.ApplyPushCampaigns(new StorageOptions { Schema = "push", TablePrefix = "Push" });
+///     modelBuilder.ApplyPushCampaigns(this); // the names in PushCampaigns:Campaigns:Storage, or the defaults
 /// }
 /// </code>
+/// Or give the names in code: <c>modelBuilder.ApplyPushCampaigns(new StorageOptions { Schema = "push", TablePrefix = "Push" })</c>.
 /// </summary>
 public static class PushCampaignsModelBuilderExtensions
 {
@@ -26,7 +30,11 @@ public static class PushCampaignsModelBuilderExtensions
     /// <summary>Longest device token or browser subscription (as JSON) stored.</summary>
     public const int TokenMaxLength = 4000;
 
-    /// <summary>Adds the tables with the default names: schema "push", tables "PushCampaigns", "PushResults"…</summary>
+    /// <summary>
+    /// Adds the tables with the default names: schema "push", tables "PushCampaigns", "PushResults"… This overload
+    /// does not read the application's configuration: to use PushCampaigns:Campaigns:Storage, call
+    /// <see cref="ApplyPushCampaigns(ModelBuilder, DbContext)"/> with the context instead.
+    /// </summary>
     /// <param name="modelBuilder">The application's model builder.</param>
     /// <returns>The model builder.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="modelBuilder"/> is null.</exception>
@@ -42,6 +50,61 @@ public static class PushCampaignsModelBuilderExtensions
     {
         ArgumentNullException.ThrowIfNull(options);
         return ApplyPushCampaigns(modelBuilder, options.Storage);
+    }
+
+    /// <summary>
+    /// Adds the tables with the names the application configured for campaigns
+    /// (<see cref="CampaignOptions.Storage"/>, for example PushCampaigns:Campaigns:Storage in appsettings.json, or set in
+    /// <c>AddCampaigns(...)</c>), read from the services of the context's application. Call it as
+    /// <c>modelBuilder.ApplyPushCampaigns(this)</c> in <c>OnModelCreating</c>. A context made without the application's
+    /// services (for example with <c>new MyDbContext(options)</c> in a test) gets the default names. Changing the
+    /// names later needs a migration, like any other model change.
+    /// </summary>
+    /// <param name="modelBuilder">The application's model builder.</param>
+    /// <param name="context">The application's DbContext (<c>this</c> in <c>OnModelCreating</c>).</param>
+    /// <returns>The model builder.</returns>
+    /// <exception cref="ArgumentNullException">An argument is null.</exception>
+    /// <exception cref="ArgumentException">The configured schema or prefix is not a plain identifier.</exception>
+    public static ModelBuilder ApplyPushCampaigns(this ModelBuilder modelBuilder, DbContext context)
+    {
+        ArgumentNullException.ThrowIfNull(modelBuilder);
+        ArgumentNullException.ThrowIfNull(context);
+        return ApplyPushCampaigns(modelBuilder, ConfiguredStorage(context));
+    }
+
+    /// <summary>
+    /// The storage names from the application's campaign options. The option setups are run directly rather than
+    /// through IOptions, so a model can be built (for example by "dotnet ef migrations add") without the other
+    /// campaign settings, such as keys, being valid there.
+    /// </summary>
+    private static StorageOptions ConfiguredStorage(DbContext context)
+    {
+        var services = context.GetService<IDbContextOptions>()
+            .FindExtension<CoreOptionsExtension>()?.ApplicationServiceProvider;
+        if (services is null)
+        {
+            return new StorageOptions();
+        }
+
+        var options = new CampaignOptions();
+        foreach (var setup in services.GetServices<IConfigureOptions<CampaignOptions>>())
+        {
+            if (setup is IConfigureNamedOptions<CampaignOptions> named)
+            {
+                named.Configure(Options.DefaultName, options);
+            }
+            else
+            {
+                setup.Configure(options);
+            }
+        }
+
+        foreach (var setup in services.GetServices<IPostConfigureOptions<CampaignOptions>>())
+        {
+            setup.PostConfigure(Options.DefaultName, options);
+        }
+
+        return options.Storage ?? new StorageOptions();
     }
 
     /// <summary>

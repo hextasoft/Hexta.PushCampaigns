@@ -376,7 +376,10 @@ public interface IPushCampaignService
     /// <summary>Schedules a draft (or reschedules a scheduled campaign).</summary>
     /// <param name="sender">The sender (must own the campaign).</param>
     /// <param name="id">The campaign.</param>
-    /// <param name="sendAt">When it should go out; null means now. A time in quiet hours is held to the end of the window.</param>
+    /// <param name="sendAt">
+    /// When it should go out; null means now. Quiet hours are not applied here: when it goes out, each person inside
+    /// their own quiet hours (on their clock) waits until their window ends, and the others get it at once.
+    /// </param>
     /// <param name="cancellationToken">Cancels the work.</param>
     /// <returns>The scheduled campaign.</returns>
     /// <exception cref="CampaignValidationException">Not a draft or scheduled campaign of this sender, or the sender is turned off.</exception>
@@ -416,8 +419,10 @@ public interface IPushCampaignService
     Task<(CampaignPage Page, IReadOnlyDictionary<Guid, CampaignTotals> Totals)> ListPageAsync(PushSender sender, CampaignStatus? status, int page, int pageSize, CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Sends a campaign to the editing person's own devices (<see cref="PushSender.UserId"/>, as one of the application's
-    /// users), in their language. Never recorded and never counted towards caps; quiet hours don't apply.
+    /// Sends a campaign to the editing person's own devices (<see cref="PushSender.UserId"/>), in their language: the
+    /// devices they registered as one of the application's users, or, for a tenant sender when they have none there,
+    /// the ones they registered as one of that tenant's customers. Never recorded and never counted towards caps; quiet
+    /// hours don't apply.
     /// </summary>
     /// <param name="sender">The sender, with the person's id.</param>
     /// <param name="id">The campaign.</param>
@@ -480,11 +485,13 @@ public interface IPushCampaignDispatcher
 {
     /// <summary>
     /// Sends every scheduled campaign that is due, and resumes any campaign a stopped dispatcher left half-sent
-    /// (its lease expired), sending only to recipients with no recorded result. During the configured quiet hours
-    /// nothing is sent: scheduled campaigns are held to the end of the window. People whose push failed for a passing
-    /// reason are tried again by later runs (<see cref="DispatcherOptions.RetryMinutes"/>). When a campaign throws (a
-    /// provider without usable credentials, a picture store that is down), the other due campaigns are still sent; then
-    /// its exception is thrown, or an <see cref="AggregateException"/> for several.
+    /// (its lease expired), sending only to recipients with no recorded result. Quiet hours are per person: people
+    /// inside their own quiet hours (in their time zone) wait, and the campaign continues when the earliest of their
+    /// windows ends; everyone else gets it now. People whose push failed for a passing reason are tried again by later
+    /// runs (<see cref="DispatcherOptions.RetryMinutes"/>). A picture store that can't give the campaign's picture
+    /// address holds the campaign the same way, and after that time its remaining people are recorded as failed. When
+    /// a campaign throws (for example a provider without usable credentials), the other due campaigns are still sent;
+    /// then its exception is thrown, or an <see cref="AggregateException"/> for several.
     /// </summary>
     /// <param name="cancellationToken">Cancels the run.</param>
     /// <returns>What went out and what waits.</returns>

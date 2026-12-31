@@ -150,14 +150,17 @@ Everything the storage itself refuses is a `PushImageStoreException`, for S3 and
 - **Where to look:** log event 220 (error) says what to correct. The editor shows only a plain message.
 - **Campaigns stay usable.** While the storage fails, campaigns can still be saved and read; an address that can't be made
   is left out (log event 221).
-- **A campaign that is due** and can't get its picture address is not sent without the picture. It is tried again on a
-  later run (log event 203). This can only happen with a managed identity, an IAM role or a store of your own; other
-  addresses are made without asking anyone.
+- **A campaign that is due** and can't get its picture address is not sent without the picture. It waits and is tried
+  again about every 5 minutes within `Campaigns:Dispatcher:RetryMinutes` (default 60; log event 109). After that,
+  everyone still to receive it is recorded as failed ("The picture could not be prepared", with the store's reason) and
+  the campaign is finished (log event 110), so it never stays "sending". This can only happen with a managed identity,
+  an IAM role or a store of your own; other addresses are made without asking anyone.
 - **`CheckOnStart`** lists one picture (S3) or reads the container's properties (Azure). Credentials that may only upload
   can't do that; the check then logs event 303 or 402 and the application starts.
 
 ## Moving from the examples in 0.9.3 and earlier
 
 Version 0.9.3 had S3 and Azure classes to copy. They keep working. To use a package instead, replace
-`.AddImageStore<…>()` with the line above and delete the class. The picture folder is the same (`push-campaigns/`), so no
+`.AddImageStore<…>()` with the line above and delete the class. The picture folder is the same (`push-campaigns/`; the
+local folder and memory stores use `campaigns/` instead), so no
 file has to move. If you changed the folder in your copy, set `KeyPrefix` to it.

@@ -57,8 +57,9 @@ internal sealed class CampaignMessages
 
                 content = content with
                 {
-                    Title = _personaliser.Render(content.Title, recipient.Facts, content.Language),
-                    Body = _personaliser.Render(content.Body, recipient.Facts, content.Language),
+                    // The limits hold for the text people get, so a long name falls back to the fallback word.
+                    Title = _personaliser.RenderWithin(content.Title, recipient.Facts, content.Language, _options.Text?.TitleMax ?? 0),
+                    Body = _personaliser.RenderWithin(content.Body, recipient.Facts, content.Language, _options.Text?.BodyMax ?? 0),
                     ImageUrl = light,
                     DarkImageUrl = dark,
                 };
@@ -125,15 +126,25 @@ internal sealed class CampaignMessages
             }
         }
 
-        // A link key or an https address, always in the data: PushNotification.Link is left empty.
+        // Phones get the link key or https address in the data. Browsers get the page itself in "url", so the service
+        // worker opens it without its own list of keys; when the page is a full https address it is also the
+        // notification's Link, which Angular's service worker and Firebase open on a tap (and the providers put it
+        // in "link" too).
+        Uri? browserLink = null;
         if (!string.IsNullOrEmpty(content.Link))
         {
-            data[CampaignDataKeys.Link] = content.Link;
-
-            // Browsers also get the page itself, so the service worker opens it without its own list of keys.
             if (kind == PushDeviceKind.Browser && BrowserUrl(content.Link) is { } url)
             {
                 data[CampaignDataKeys.Url] = url;
+                if (url.StartsWith("https://", StringComparison.OrdinalIgnoreCase) && Uri.TryCreate(url, UriKind.Absolute, out var page))
+                {
+                    browserLink = page;
+                }
+            }
+
+            if (browserLink is null)
+            {
+                data[CampaignDataKeys.Link] = content.Link;
             }
         }
 
@@ -168,6 +179,7 @@ internal sealed class CampaignMessages
             {
                 ImageUrl = content.ImageUrl,
                 Data = data,
+                Link = browserLink,
             },
         };
 

@@ -81,7 +81,7 @@ builder.Services.AddPushCampaigns()
     .AddFirebase(builder.Configuration.GetSection("PushCampaigns:Firebase"))
     .AddCampaigns(builder.Configuration.GetSection("PushCampaigns:Campaigns"))
     .AddAudienceSource<MyAudience>()                 // who your users are and what you know about them
-    .AddEntityFrameworkStore<MyDbContext>()          // modelBuilder.ApplyPushCampaigns() + a migration in your project
+    .AddEntityFrameworkStore<MyDbContext>()          // modelBuilder.ApplyPushCampaigns(this) + a migration in your project
     .AddCampaignEndpoints<MyCallerResolver>()        // who is calling: see "The three classes you write"
     .AddCampaignDispatcherService();
     // Optional, in the same chain:
@@ -191,10 +191,13 @@ public sealed class MyDbContext(DbContextOptions<MyDbContext> options) : DbConte
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
-        modelBuilder.ApplyPushCampaigns();
+        modelBuilder.ApplyPushCampaigns(this); // table names from PushCampaigns:Campaigns:Storage, or the defaults
     }
 }
 ```
+
+`ApplyPushCampaigns(this)` reads `PushCampaigns:Campaigns:Storage` (schema `push` and prefix `Push` by default) from the
+application's settings. The older `ApplyPushCampaigns()` always uses the default names, whatever the settings say.
 
 The whole set-up step by step: [Getting Started](https://github.com/hextasoft/Hexta.PushCampaigns/wiki/Getting-Started).
 
@@ -229,7 +232,7 @@ Each text of a campaign can have a link: a key from your settings, or any `https
 | Tapped on | What happens | What you write |
 |---|---|---|
 | Android and iPhone (`hexta_push`) | The app opens, also when it was closed, and `onLink` gets the key or address | Which screen each key opens |
-| Browser | The push carries the finished address in `data.url`: `LinkBaseUrl` + `Path`, or only the path without `LinkBaseUrl` | One line in your service worker |
+| Browser | The push carries the finished address in `data.url`: `LinkBaseUrl` + `Path`, or only the path without `LinkBaseUrl`. When it is a full `https` address (an `https` link, or a key with `LinkBaseUrl` set), it is also the notification's link, so Angular's service worker (`ngsw-worker.js`) and Firebase open it on a tap without any code | One line in your own service worker |
 
 Flutter, with your own router:
 
@@ -254,7 +257,8 @@ self.addEventListener('notificationclick', (event) => {
 A complete service worker, which also reports "delivered" and "opened":
 [Angular, step 8](https://github.com/hextasoft/Hexta.PushCampaigns/wiki/Angular#8-add-the-service-worker) (the same file works
 for React and plain pages). Without a link, the app just opens and the browser opens `/`. Old app versions stay installed
-for a long time, so keep a default screen for keys they don't know.
+for a long time, so keep a default screen for keys they don't know. In browser pushes, read `data.url`, not `data.link`:
+`data.link` holds the key for phones, and in browser pushes with a full address it holds that address instead.
 
 ### When a push fails
 
@@ -296,12 +300,23 @@ There are two ways to give a campaign a picture:
 
 1. An editor uploads a picture (`POST /images`). The server checks its type and size, and resizes it if
    `AddSkiaSharpImageProcessor()` is registered.
-2. The store's `SaveAsync` keeps the file and returns a **key**, such as `campaigns/2026/12/9f0c….jpg`. The campaign
-   remembers the key, not an address.
+2. The store's `SaveAsync` keeps the file and returns a **key**, such as `campaigns/2026/12/9f0c….jpg` for the local
+   folder and memory stores, or `push-campaigns/2026/12/9f0c….jpg` for S3 and Azure Blob (their `KeyPrefix`, default
+   `push-campaigns`). The campaign remembers the key, not an address.
 3. When the campaign is sent, the store's `GetUrlAsync` turns the key into an `https` address, which goes into the push.
    Signed addresses are therefore made fresh for every send.
 4. The phone or browser downloads the picture from that address itself, **without signing in**. If it can't, the push
    arrives without the picture.
+5. If the store can't give an address when the campaign is due (an outage), the campaign waits and is tried again about
+   every 5 minutes within `Dispatcher:RetryMinutes` (default 60). After that, everyone still to receive it is recorded as
+   failed with the reason "The picture could not be prepared", and the campaign is finished (log events 109 and 110).
+
+**WebP and iPhones**
+
+iPhones don't show WebP pictures in notifications. Without `AddSkiaSharpImageProcessor()`, the server therefore refuses a
+WebP upload for senders whose campaigns reach iPhones (the platform, by default), and `GET /config` leaves `image/webp`
+out of `image.types` for them. With the processor, every upload becomes a JPEG, so WebP is fine. A picture given as a web
+address isn't checked: use JPEG or PNG for campaigns that reach iPhones.
 
 **Choose a store**
 

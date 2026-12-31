@@ -123,4 +123,12 @@ internal static partial class CampaignLog
     [LoggerMessage(108, LogLevel.Error,
         "Campaign {CampaignId} could not be sent ({ErrorType}); it is tried again when its lease of {LeaseSeconds} seconds ends. Other campaigns go ahead")]
     public static partial void CampaignFailed(ILogger logger, Guid campaignId, string errorType, int leaseSeconds);
+
+    [LoggerMessage(109, LogLevel.Warning,
+        "Campaign {CampaignId}: the picture store could not give the picture's address; the campaign is tried again at {NotBefore}")]
+    public static partial void PictureRetried(ILogger logger, Exception error, Guid campaignId, DateTimeOffset notBefore);
+
+    [LoggerMessage(110, LogLevel.Error,
+        "Campaign {CampaignId}: the picture store still could not give the picture's address after the retry time (Dispatcher:RetryMinutes); {Count} recipients are recorded as failed and the campaign is finished")]
+    public static partial void PictureFailed(ILogger logger, Exception error, Guid campaignId, int count);
 }
