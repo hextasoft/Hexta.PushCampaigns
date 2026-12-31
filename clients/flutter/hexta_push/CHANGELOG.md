@@ -1,6 +1,11 @@
 # Changelog
 
-The package is versioned with the rest of Hexta.PushCampaigns: use the git tag of the release (for example `v0.10.1`).
+The package is versioned with the rest of Hexta.PushCampaigns: use the git tag of the release (for example `v0.10.2`).
+
+## 0.10.2
+
+No changes to the Flutter package; it moves to 0.10.2 with the .NET and npm packages. With server 0.10.2, campaign
+pushes on iPhone play the default sound, and the README notes that iOS can't show WebP pictures in notifications.
 
 ## 0.10.1
 

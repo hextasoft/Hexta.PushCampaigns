@@ -3,9 +3,9 @@
 Changes to the .NET packages (`Hexta.PushCampaigns.*`). The Flutter package has its own
 [CHANGELOG](clients/flutter/hexta_push/CHANGELOG.md); the npm packages list theirs in their READMEs.
 
-## Unreleased
+## 0.10.2
 
-Planned as 0.10.2. No public API is removed or changed; one overload is added.
+No public API is removed or changed; one overload is added.
 
 ### Fixed
 
@@ -33,6 +33,8 @@ Planned as 0.10.2. No public API is removed or changed; one overload is added.
 - **`AddPushCampaigns()` reads the "PushCampaigns" section of the application's configuration**, for example
   `PushCampaigns:DefaultProvider`, which it used to ignore unless the section was passed in. `AddPushCampaigns(configure)`
   reads it first, then runs the code; `AddPushCampaigns(section)` reads only the section given.
+- **Campaign pushes on iPhone play the default sound.** They named no sound, so iOS showed them silently. Android plays
+  its notification channel's sound as before.
 - **WebP pictures and iPhones.** iPhones can't show WebP in notifications. Without the SkiaSharp processor, a WebP upload
   is now refused for senders whose campaigns reach iPhones (the platform, by default), and `/config` leaves `image/webp`
   out of `image.types` for them.

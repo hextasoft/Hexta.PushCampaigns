@@ -21,7 +21,7 @@ dependencies:
   hexta_push:
     git:
       url: https://github.com/hextasoft/Hexta.PushCampaigns.git
-      ref: v0.10.1
+      ref: v0.10.2
       path: clients/flutter/hexta_push
 ```
 
@@ -216,7 +216,8 @@ Per platform:
   Android draws it itself in the background (no big picture, Firebase's default channel) and the package doesn't
   draw it again.
 - **iPhone: an alert** (`aps.alert` title and body) plus the same data keys, with `"mutable-content": 1` on every
-  campaign push, with or without a picture, so the extension can attach the picture and report "delivered".
+  campaign push, with or without a picture, so the extension can attach the picture and report "delivered", and the
+  phone's default sound (`"sound": "default"`, from server 0.10.2; before, campaign pushes on iPhone were silent).
 
 An FCM HTTP v1 example for each:
 

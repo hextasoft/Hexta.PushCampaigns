@@ -117,6 +117,20 @@ public sealed class SendingFixTests
     }
 
     [Fact]
+    public async Task Iphone_pushes_play_the_default_sound_and_others_name_none()
+    {
+        var harness = new Harness();
+        await harness.AddAsync("u1", devices: [PushDeviceKind.Android, PushDeviceKind.Ios, PushDeviceKind.Browser]);
+        await harness.ScheduleNowAsync(Platform);
+
+        await harness.Dispatcher.DispatchDueAsync(Ct);
+
+        Assert.Equal("default", harness.Push.To("u1-Ios-1").Sound);
+        Assert.Null(harness.Push.To("u1-Android-0").Sound);
+        Assert.Null(harness.Push.To("u1-Browser-2").Sound);
+    }
+
+    [Fact]
     public async Task Text_that_fits_as_typed_but_not_with_the_fallback_is_refused()
     {
         var harness = new Harness(x =>

@@ -227,7 +227,7 @@ Browser pushes also carry `url`: the page a tap opens, already resolved (an http
 worker to resolve against its own origin), so a service worker needs no list of link keys. `link` keeps the key.
 
 - Android: data only (the app builds the notification), high priority, collapse key = campaign id.
-- iPhone: an alert with title and body, the same data, `mutable-content: 1` on every push, `content-available` off.
+- iPhone: an alert with title and body, the same data, the default sound (`"sound": "default"`), `mutable-content: 1` on every push, `content-available` off.
 - Browser: title, body and picture, and the same data for the service worker.
 
 Each person gets their own notification (the open token names them), in their language: their choice, then what the
