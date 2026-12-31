@@ -171,6 +171,10 @@ internal sealed class CampaignMessages
                 ImageUrl = content.ImageUrl,
                 Data = data,
 
+                // iOS plays no sound unless the push names one, so campaign pushes use the phone's default sound
+                // (Android plays its channel's sound on its own).
+                Sound = "default",
+
                 // Every iPhone push lets the app's notification service extension run: it adds the picture and
                 // reports delivery. content-available stays off (no silent background wake-up).
                 Apple = new ApplePushOptions { MutableContent = true },
