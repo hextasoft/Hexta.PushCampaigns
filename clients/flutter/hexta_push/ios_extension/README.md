@@ -73,7 +73,9 @@ picture (see the package README, "Payload contract"). An example APNs payload as
 ## Limits
 
 - Pictures: JPEG, PNG or GIF, at most 1 MB (`maxBytes` in the Swift file; keep it in step with the server's
-  `Image.MaxBytes` and the app's `HextaPushConfig.imageMaxBytes`).
+  `Image.MaxBytes` and the app's `HextaPushConfig.imageMaxBytes`). iOS can't attach WebP to a notification, so the
+  server refuses WebP uploads for campaigns that reach iPhones unless the SkiaSharp processor turns them into JPEG. A
+  WebP picture given as a web address is shown without the picture on iPhone.
 - iOS stops the extension after about 30 seconds; the notification is then shown without the picture.
 - The notification waits for the picture and the "delivered" report (at most 4 seconds) before it shows. On a very
   slow connection a campaign push without a picture can appear up to 4 seconds later; that is the price of the

@@ -20,7 +20,14 @@ public static class PushCampaignsEndpoints
 {
     private const string SenderItem = "Hexta.PushCampaigns.Sender";
 
-    private static readonly string[] ImageTypes = ["image/jpeg", "image/png", "image/webp"];
+    /// <summary>Open tokens are never longer (the campaigns package refuses longer ones unread).</summary>
+    private const int MaxOpenTokenLength = 1024;
+
+    private const string WebPType = "image/webp";
+
+    private static readonly string[] ImageTypes = ["image/jpeg", "image/png", WebPType];
+
+    private static readonly string[] ImageTypesForIphones = ["image/jpeg", "image/png"];
 
     /// <summary>
     /// Maps every route under a prefix, for example <c>app.MapPushCampaigns("/api/push")</c>. The editor's routes need
@@ -159,7 +166,15 @@ public static class PushCampaignsEndpoints
             return PushHttp.Problem(StatusCodes.Status403Forbidden, $"{sender.Kind} campaigns are turned off.");
         }
 
-        var allowed = await Service<IAuthorizationService>(context).AuthorizeAsync(context.User, settings.Policy).ConfigureAwait(false);
+        // A policy name the application never added would make AuthorizeAsync throw (a 500 for every editor request).
+        var policy = await Service<IAuthorizationPolicyProvider>(context).GetPolicyAsync(settings.Policy).ConfigureAwait(false);
+        if (policy is null)
+        {
+            EndpointLog.PolicyMissing(Service<ILoggerFactory>(context).CreateLogger("Hexta.PushCampaigns.AspNetCore"), sender.Kind, settings.Policy);
+            return PushHttp.Problem(StatusCodes.Status403Forbidden, $"Sending {sender.Kind.ToString().ToLowerInvariant()} campaigns is not set up on this server yet. Please contact your administrator.");
+        }
+
+        var allowed = await Service<IAuthorizationService>(context).AuthorizeAsync(context.User, policy).ConfigureAwait(false);
         if (!allowed.Succeeded)
         {
             return PushHttp.Problem(StatusCodes.Status403Forbidden, "You can't send campaigns.");
@@ -206,7 +221,7 @@ public static class PushCampaignsEndpoints
                 aspectRatio = options.Image.AspectRatio,
                 recommendedWidth = options.Image.TargetWidth,
                 recommendedHeight = options.Image.TargetHeight,
-                types = ImageTypes,
+                types = context.RequestServices.GetService<IPushImageProcessor>() is null && ReachesIphones(options, sender.Kind) ? ImageTypesForIphones : ImageTypes,
                 upload = context.RequestServices.GetService<IPushImageStore>() is not null,
                 processed = context.RequestServices.GetService<IPushImageProcessor>() is not null,
             },
@@ -440,7 +455,11 @@ public static class PushCampaignsEndpoints
         }
 
         var totals = report.Totals;
-        var skipped = totals.Skipped.Values.Sum();
+
+        // An archived campaign kept only its totals: the skipped count is there, without the reasons.
+        var skipped = totals.Skipped.Count == 0 && campaign.ArchivedTotals is { } archived
+            ? archived.Skipped
+            : totals.Skipped.Values.Sum();
         var done = totals.Sent + totals.Failed + skipped;
         var state = campaign.Status switch
         {
@@ -614,6 +633,12 @@ public static class PushCampaignsEndpoints
         if (info is null)
         {
             return PushHttp.Invalid("Only JPEG, PNG and WebP pictures can be used (checked from the file itself, not its name).");
+        }
+
+        // iPhones show only JPEG, PNG and GIF in a notification. With a processor every picture becomes JPEG.
+        if (processor is null && info.ContentType == WebPType && ReachesIphones(Options(context), Sender(context).Kind))
+        {
+            return PushHttp.Invalid("WebP pictures don't show on iPhones. Use a JPEG or PNG picture.");
         }
 
         var warnings = new List<string>();
@@ -849,30 +874,52 @@ public static class PushCampaignsEndpoints
         return Results.NoContent();
     }
 
+    /// <summary>
+    /// An open or delivery report. Limited per open token (each push), and refused reports also per network address, so
+    /// phones behind one proxy or carrier address never share one count. Behind a reverse proxy, let the application
+    /// use the forwarded address (<c>app.UseForwardedHeaders()</c>), or every refused report counts against the proxy.
+    /// </summary>
     private static async Task<IResult> ReceiptAsync(HttpContext context, bool opened)
     {
-        var address = context.Connection.RemoteIpAddress?.ToString() ?? "unknown";
-        if (!Service<ReceiptLimiter>(context).TryTake(address, Options(context).Endpoints.ReceiptsPerMinute))
+        var limiter = Service<ReceiptLimiter>(context);
+        var perMinute = Options(context).Endpoints.ReceiptsPerMinute;
+        var address = "address:" + (context.Connection.RemoteIpAddress?.ToString() ?? "unknown");
+        if (limiter.IsSpent(address, perMinute))
         {
-            return PushHttp.Problem(StatusCodes.Status429TooManyRequests, "Too many reports; try again in a minute.");
+            return TooManyReports();
         }
 
         var (body, problem) = await PushHttp.ReadAsync<ReceiptDto>(context).ConfigureAwait(false);
         if (problem is not null)
         {
+            limiter.TryTake(address, perMinute);
             return problem;
         }
 
-        if (string.IsNullOrWhiteSpace(body!.OpenToken))
+        if (string.IsNullOrWhiteSpace(body!.OpenToken) || body.OpenToken.Length > MaxOpenTokenLength)
         {
+            limiter.TryTake(address, perMinute);
             return PushHttp.Invalid("Send the openToken from the push.");
+        }
+
+        if (!limiter.TryTake("token:" + body.OpenToken, perMinute))
+        {
+            return TooManyReports();
         }
 
         var events = Service<IPushCampaignEvents>(context);
         var recorded = opened
             ? await events.ReportOpenedByTokenAsync(body.OpenToken, body.CampaignId, context.RequestAborted).ConfigureAwait(false)
             : await events.ReportDeliveredByTokenAsync(body.OpenToken, body.CampaignId, context.RequestAborted).ConfigureAwait(false);
-        return recorded ? Results.NoContent() : PushHttp.Invalid("The token is not valid for this campaign, or it has expired.");
+        if (recorded)
+        {
+            return Results.NoContent();
+        }
+
+        limiter.TryTake(address, perMinute);
+        return PushHttp.Invalid("The token is not valid for this campaign, or it has expired.");
+
+        static IResult TooManyReports() => PushHttp.Problem(StatusCodes.Status429TooManyRequests, "Too many reports; try again in a minute.");
     }
 
     private static async Task<(PushAudienceMember? Member, IResult? Denied)> MemberAsync(HttpContext context)
@@ -955,6 +1002,9 @@ public static class PushCampaignsEndpoints
     }
 
     private static long Kilobytes(long bytes) => bytes / 1024;
+
+    private static bool ReachesIphones(CampaignOptions options, PushSenderKind kind) =>
+        options.Senders.DevicesFor(kind).Contains(PushDeviceKind.Ios);
 
     /// <summary>A CSV cell: quoted when needed, and a leading = + - @ made harmless for spreadsheets.</summary>
     private static string Csv(string? value)

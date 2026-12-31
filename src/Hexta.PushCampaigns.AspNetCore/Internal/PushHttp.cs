@@ -77,8 +77,10 @@ internal static class PushHttp
 }
 
 /// <summary>
-/// A small fixed-window limit per network address for the routes that need no sign-in (open and delivery receipts).
-/// In-process: with several servers each keeps its own count, which is enough to stop a flood from one address.
+/// A small fixed-window limit for the routes that need no sign-in (open and delivery receipts), counted per key: the
+/// push's open token for reports, and the network address for refused reports (a forged or expired token). So many
+/// phones behind one proxy or carrier address don't share one count. In-process: with several servers each keeps its
+/// own count, which is enough to stop a flood.
 /// </summary>
 internal sealed class ReceiptLimiter
 {
@@ -88,7 +90,25 @@ internal sealed class ReceiptLimiter
 
     public ReceiptLimiter(TimeProvider time) => _time = time;
 
-    public bool TryTake(string address, int perMinute)
+    /// <summary>Counts one request for the key; false when the key is over the limit this minute.</summary>
+    public bool TryTake(string key, int perMinute)
+    {
+        var minute = Sweep();
+        var now = _counts.AddOrUpdate(
+            key,
+            _ => (minute, 1),
+            (_, current) => current.Minute == minute ? (minute, current.Count + 1) : (minute, 1));
+        return now.Count <= perMinute;
+    }
+
+    /// <summary>True when the key has already used its limit this minute, without counting a request.</summary>
+    public bool IsSpent(string key, int perMinute)
+    {
+        var minute = Sweep();
+        return _counts.TryGetValue(key, out var current) && current.Minute == minute && current.Count >= perMinute;
+    }
+
+    private long Sweep()
     {
         var minute = _time.GetUtcNow().ToUnixTimeSeconds() / 60;
         if (Interlocked.Exchange(ref _lastSweep, minute) != minute)
@@ -102,10 +122,6 @@ internal sealed class ReceiptLimiter
             }
         }
 
-        var now = _counts.AddOrUpdate(
-            address,
-            _ => (minute, 1),
-            (_, current) => current.Minute == minute ? (minute, current.Count + 1) : (minute, 1));
-        return now.Count <= perMinute;
+        return minute;
     }
 }

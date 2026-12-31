@@ -27,7 +27,13 @@ mapping with a fixed kind passes it to the resolver; otherwise the caller may se
 (or `?sender=`), else the resolver decides. A person who is both a platform admin and a tenant owner uses one mapping
 per kind (recommended) or the header. Device, preference and action routes use `Endpoints:DevicePolicy` (any
 signed-in user when empty) and `IPushCallerResolver.GetAudienceMemberAsync`. `/opened` and `/delivered` need only
-the signed token from the push and are limited to `Endpoints:ReceiptsPerMinute` per address (HTTP 429 beyond).
+the signed token from the push. `Endpoints:ReceiptsPerMinute` limits the reports of one token per minute (HTTP 429
+beyond), so many phones behind one address (a shop's Wi-Fi, a mobile network) are all counted; refused reports (no
+token, a forged or overlong token, a body that can't be read) count against the caller's address, which gets 429 after
+that many in a minute. Behind a proxy, call `app.UseForwardedHeaders()` so the address is the caller's.
+
+A sender policy the application never added (`AddAuthorization(x => x.AddPolicy(...))`) gives 403 with "Sending …
+campaigns is not set up on this server yet", and log event 230 names the policy; it used to be a 500.
 
 Bodies are JSON (camelCase, at most 256 KB); times are ISO 8601 UTC; enums are lower case. Errors are RFC 9457 problem
 details: 400 with `errors.campaign` listing every problem, 403, 404 (also for another sender's campaign), 409 (state
@@ -186,6 +192,9 @@ cells starting with `=`, `+`, `-` or `@` are prefixed with `'` so spreadsheets d
 ```
 
 The type is read from the file's signature (JPEG, PNG, WebP), never the name; width and height from its header.
+iPhones don't show WebP in notifications, so without a processor a WebP upload is refused (400) for a sender whose
+campaigns reach iPhones (`Senders:<kind>:Devices`, the platform by default), and `image.types` in `/config` leaves
+`image/webp` out for that sender.
 Without a processor: at most `image.maxBytes`, 300–2,048 pixels wide, at most 2,048 high, and a shape other than
 2:1 is a warning (an error with `Image:EnforceAspectRatio`). With the SkiaSharp processor: up to
 `image.maxUploadBytes`, turned upright, filled and cropped to 1024 × 512, saved as JPEG within `image.maxBytes`. 501

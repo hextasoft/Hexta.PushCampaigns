@@ -25,6 +25,18 @@ public sealed class PrefixedDb(DbContextOptions<PrefixedDb> options) : DbContext
         modelBuilder.ApplyPushCampaigns(new CampaignOptions { Storage = { Schema = "campaigns", TablePrefix = "Hx" } });
 }
 
+/// <summary>Names from the application's campaign options (PushCampaigns:Campaigns:Storage).</summary>
+public sealed class ConfiguredDb(DbContextOptions<ConfiguredDb> options) : DbContext(options)
+{
+    protected override void OnModelCreating(ModelBuilder modelBuilder) => modelBuilder.ApplyPushCampaigns(this);
+}
+
+/// <summary>The same, made without the application's services (EF models are cached per context type).</summary>
+public sealed class ConfiguredWithoutServicesDb(DbContextOptions<ConfiguredWithoutServicesDb> options) : DbContext(options)
+{
+    protected override void OnModelCreating(ModelBuilder modelBuilder) => modelBuilder.ApplyPushCampaigns(this);
+}
+
 /// <summary>A context that forgot ApplyPushCampaigns.</summary>
 public sealed class ForgetfulDb(DbContextOptions<ForgetfulDb> options) : DbContext(options)
 {

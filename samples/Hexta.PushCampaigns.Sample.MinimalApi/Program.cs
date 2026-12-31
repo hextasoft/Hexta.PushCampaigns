@@ -11,6 +11,8 @@ using Hexta.PushCampaigns.Firebase;
 //     PushCampaigns__Firebase__CredentialFile=<path to a service-account key file kept outside the repository>
 //     PushCampaigns__Firebase__CredentialJson=<the key's JSON, or base64 of it, from a secret store>
 //   DryRun is on in appsettings.Development.json: Firebase validates the messages but delivers nothing.
+//   dotnet run uses Properties/launchSettings.json (http://localhost:5080, Development), so user secrets
+//   (dotnet user-secrets set PushCampaigns:Firebase:ProjectId <id>) are read.
 
 var builder = WebApplication.CreateBuilder(args);
 

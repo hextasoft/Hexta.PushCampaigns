@@ -10,7 +10,8 @@ using Hexta.PushCampaigns.WebPush;
 //      dotnet user-secrets set PushCampaigns:WebPush:PrivateKey <private key>
 //    or PushCampaigns__WebPush__PublicKey=... and PushCampaigns__WebPush__PrivateKey=...
 //    Also set PushCampaigns:WebPush:Subject to your own mailto: address or https: contact page.
-// 3. dotnet run --urls http://localhost:5090, open http://localhost:5090/, press "Turn on notifications",
+// 3. dotnet run (Properties/launchSettings.json: http://localhost:5090, Development, so user secrets are read),
+//    open http://localhost:5090/, press "Turn on notifications",
 //    then send with requests.http. Subscriptions are kept in memory only, so a restart means subscribing again.
 
 if (args is ["generate-keys"])

@@ -156,7 +156,25 @@ internal sealed class PushCampaignDispatcher : IPushCampaignDispatcher
         var scope = AudienceScope.For(campaign.Sender);
         var retried = 0;
         DateTimeOffset? retryAt = null;
-        var withImages = await CampaignEngine.ResolveImagesAsync(campaign, _images, cancellationToken).ConfigureAwait(false);
+        var withImages = campaign;
+        if (ready.Count > 0)
+        {
+            try
+            {
+                withImages = await CampaignEngine.ResolveImagesAsync(campaign, _images, cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+#pragma warning disable CA1031 // Any picture store failure holds the campaign, then fails it; it never loops forever.
+            catch (Exception error)
+#pragma warning restore CA1031
+            {
+                return await PictureFailedAsync(campaign, leaseId, plan, error, cancellationToken).ConfigureAwait(false);
+            }
+        }
+
         foreach (var chunk in ready.Chunk(_engine.Options.SendChunkSize))
         {
             // Stop at once when the campaign was cancelled or another run took it over.
@@ -213,6 +231,68 @@ internal sealed class PushCampaignDispatcher : IPushCampaignDispatcher
         var summary = PushCampaignService.Summarise(all, []);
         CampaignLog.CampaignSent(_logger, campaign.Id, summary.Sent, summary.Failed, summary.Skipped.Values.Sum(), plan.DeviceCount);
         return (summary, null);
+    }
+
+    /// <summary>
+    /// The picture store could not give a picture's address. Within the retry time (Dispatcher:RetryMinutes, counted
+    /// from when the campaign was due; a first run always gets one more try) the campaign waits and is tried again;
+    /// after it, everyone still to send to is recorded as failed with the reason, and the campaign is finished, so it
+    /// never stays "sending" and is never tried at every lease.
+    /// </summary>
+    private async Task<(CampaignSummary? Summary, DateTimeOffset? HeldUntil)> PictureFailedAsync(
+        PushCampaign campaign,
+        Guid leaseId,
+        AudiencePlan plan,
+        Exception error,
+        CancellationToken cancellationToken)
+    {
+        var now = _time.GetUtcNow();
+        var window = TimeSpan.FromMinutes(_engine.Options.Dispatcher.RetryMinutes);
+        var wait = window < RetryDelay ? window : RetryDelay;
+        var due = _engine.QuietHours.NextAllowed(campaign.ScheduledFor ?? campaign.CreatedAt, _engine.QuietHours.DefaultZone);
+        if (window > TimeSpan.Zero && (campaign.NotBefore is null || now + wait <= due + window))
+        {
+            var until = now + wait;
+            if (await _store.ReleaseLeaseAsync(campaign.Id, leaseId, until, cancellationToken).ConfigureAwait(false))
+            {
+                CampaignLog.PictureRetried(_logger, error, campaign.Id, until);
+                return (null, until);
+            }
+
+            CampaignLog.CampaignStopped(_logger, campaign.Id);
+            return (null, null);
+        }
+
+        var cause = error is PushImageStoreException store ? store.Reason.ToString() : error.GetType().Name;
+        var reason = $"{PushErrorCategory.Unknown}: The picture could not be prepared ({cause}). Check the picture store.";
+        var at = _time.GetUtcNow();
+        if (plan.Targets.Count > 0)
+        {
+            await _store.AddResultsAsync(
+                [
+                    .. plan.Targets.Select(target => new CampaignRecipientResult(
+                        campaign.Id,
+                        target.RecipientId,
+                        RecipientOutcome.Failed,
+                        null,
+                        reason,
+                        at,
+                        _engine.Languages.ContentFor(campaign.Contents, target.Devices[0].Language).Language,
+                        [.. target.Devices.Select(x => x.Device.Kind).Distinct().Order()],
+                        PushErrorCategory.Unknown)),
+                ],
+                cancellationToken).ConfigureAwait(false);
+        }
+
+        if (!await _store.CompleteSendAsync(campaign.Id, leaseId, at, cancellationToken).ConfigureAwait(false))
+        {
+            CampaignLog.CampaignStopped(_logger, campaign.Id);
+            return (null, null);
+        }
+
+        CampaignLog.PictureFailed(_logger, error, campaign.Id, plan.Targets.Count);
+        var all = await _store.GetResultsAsync(campaign.Id, cancellationToken).ConfigureAwait(false);
+        return (PushCampaignService.Summarise(all, []), null);
     }
 
     /// <summary>

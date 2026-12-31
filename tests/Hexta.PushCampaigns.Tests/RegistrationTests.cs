@@ -179,6 +179,61 @@ public sealed class RegistrationTests
         Assert.True(options.Retry.RetryOnTimeout);
     }
 
+    private static IConfiguration AppConfiguration(params (string Key, string Value)[] values) =>
+        new ConfigurationBuilder()
+            .AddInMemoryCollection(values.ToDictionary(x => x.Key, x => (string?)x.Value))
+            .Build();
+
+    [Fact]
+    public void Without_a_section_the_applications_configuration_is_read()
+    {
+        var services = BaseServices();
+        services.AddSingleton(AppConfiguration(("PushCampaigns:DefaultProvider", "Fake"), ("PushCampaigns:ChunkSize", "100")));
+        services.AddPushCampaigns().AddProvider<FakeProvider>();
+        using var serviceProvider = services.BuildServiceProvider();
+
+        var options = serviceProvider.GetRequiredService<IOptions<PushCampaignsOptions>>().Value;
+
+        Assert.Equal(("Fake", 100), (options.DefaultProvider, options.ChunkSize));
+    }
+
+    [Fact]
+    public void Code_given_to_AddPushCampaigns_runs_after_the_configuration()
+    {
+        var services = BaseServices();
+        services.AddSingleton(AppConfiguration(("PushCampaigns:ChunkSize", "100"), ("PushCampaigns:MaxConcurrency", "8")));
+        services.AddPushCampaigns(x => x.ChunkSize = 50).AddProvider<FakeProvider>();
+        using var serviceProvider = services.BuildServiceProvider();
+
+        var options = serviceProvider.GetRequiredService<IOptions<PushCampaignsOptions>>().Value;
+
+        Assert.Equal((50, 8), (options.ChunkSize, options.MaxConcurrency));
+    }
+
+    [Fact]
+    public void A_section_given_in_is_the_only_one_read()
+    {
+        var services = BaseServices();
+        var configuration = AppConfiguration(("PushCampaigns:ChunkSize", "100"), ("Other:MaxConcurrency", "8"));
+        services.AddSingleton(configuration);
+        services.AddPushCampaigns(configuration.GetSection("Other")).AddProvider<FakeProvider>();
+        using var serviceProvider = services.BuildServiceProvider();
+
+        var options = serviceProvider.GetRequiredService<IOptions<PushCampaignsOptions>>().Value;
+
+        Assert.Equal((250, 8), (options.ChunkSize, options.MaxConcurrency));
+    }
+
+    [Fact]
+    public void Without_any_configuration_the_defaults_stay()
+    {
+        var services = BaseServices();
+        services.AddPushCampaigns().AddProvider<FakeProvider>();
+        using var serviceProvider = services.BuildServiceProvider();
+
+        Assert.Null(serviceProvider.GetRequiredService<IOptions<PushCampaignsOptions>>().Value.DefaultProvider);
+    }
+
     [Fact]
     public void Null_arguments_throw()
     {

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.RegularExpressions;
 
 namespace Hexta.PushCampaigns.Campaigns.Internal;
@@ -47,6 +48,32 @@ internal sealed partial class Personaliser
                 : FallbackFor(word, language);
         });
     }
+
+    /// <summary>
+    /// The text for a recipient, at most <paramref name="max"/> characters as people see them. When their facts make it
+    /// longer (a long name), every word gets its fallback instead ("Hi there"), which validation made sure fits; text
+    /// that is still too long (validation was turned off) is cut with "…".
+    /// </summary>
+    public string RenderWithin(string text, IReadOnlyDictionary<string, string?>? facts, string? language, int max)
+    {
+        var filled = Render(text, facts, language);
+        if (max <= 0 || Length(filled) <= max)
+        {
+            return filled;
+        }
+
+        filled = Render(text, null, language);
+        if (Length(filled) <= max)
+        {
+            return filled;
+        }
+
+        var info = new StringInfo(filled);
+        return info.SubstringByTextElements(0, Math.Max(0, max - 1)) + "…";
+    }
+
+    /// <summary>The length in characters as people see them (text elements), as the limits count it.</summary>
+    public static int Length(string text) => new StringInfo(text).LengthInTextElements;
 
     private static string FallbackFor(PersonalisationOptions word, string? language)
     {

@@ -19,7 +19,12 @@ public sealed class CampaignOptions
     /// <summary>When campaign pushes are never sent, on each recipient's own clock. Default 21:00 to 09:00.</summary>
     public QuietHoursOptions QuietHours { get; set; } = new();
 
-    /// <summary>The most campaign pushes one person gets in 7 days, across all senders. 1 to 50; default 2.</summary>
+    /// <summary>
+    /// The most campaign pushes one person gets in 7 days from one kind of sender. 1 to 50; default 2. Counted per
+    /// kind (ADR 0014): platform campaigns count only platform pushes, and tenant campaigns count tenant pushes from any
+    /// tenant to the same recipient id. The two never add up. <see cref="SenderOptions.WeeklyCapPerTenant"/> adds a
+    /// limit per tenant.
+    /// </summary>
     public int WeeklyCap { get; set; } = 2;
 
     /// <summary>The language every campaign must have text in, and the fallback. Default "en".</summary>
@@ -425,8 +430,10 @@ public sealed class EndpointOptions
     public int OpenTokenDays { get; set; } = 30;
 
     /// <summary>
-    /// Open and delivery reports accepted per minute from one network address (they need no sign-in). 10 to 100,000;
-    /// default 300. More get HTTP 429.
+    /// Open and delivery reports accepted per minute (they need no sign-in). 10 to 100,000; default 300. Counted per
+    /// open token (each person's push), and refused reports (forged or expired tokens) also per network address, so
+    /// phones behind one proxy or carrier address don't share one count. More get HTTP 429. Behind a reverse proxy,
+    /// let the application see the client's address (<c>app.UseForwardedHeaders()</c>).
     /// </summary>
     public int ReceiptsPerMinute { get; set; } = 300;
 }

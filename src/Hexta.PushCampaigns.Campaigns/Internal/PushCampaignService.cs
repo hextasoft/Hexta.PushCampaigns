@@ -223,7 +223,19 @@ internal sealed class PushCampaignService : IPushCampaignService
         }
 
         var campaign = await GetOwnedAsync(sender, id, cancellationToken).ConfigureAwait(false);
-        return await TestSendToAsync(campaign, AudienceScope.Users, [sender.UserId], "You have no device registered for notifications.", cancellationToken).ConfigureAwait(false);
+
+        // The person is one of the application's users; a tenant's person may instead have registered a device as one
+        // of the tenant's customers (the audience the campaign goes to), so that is looked at when they have none.
+        const string noDevice = "You have no device registered for notifications.";
+        var scope = AudienceScope.Users;
+        var audienceScope = AudienceScope.For(sender);
+        if (audienceScope != scope
+            && (await _store.GetDevicesAsync(scope, [sender.UserId], cancellationToken).ConfigureAwait(false)).Count == 0)
+        {
+            scope = audienceScope;
+        }
+
+        return await TestSendToAsync(campaign, scope, [sender.UserId], noDevice, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<PushSendResult> TestSendAsync(PushSender sender, Guid id, IReadOnlyList<string> recipientIds, CancellationToken cancellationToken = default)
